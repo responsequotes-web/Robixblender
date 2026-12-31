@@ -1,0 +1,109 @@
+name: Build RobixBlender APK
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - uses: android-actions/setup-android@v3
+
+      - name: Install npm packages
+        run: npm install
+
+      - name: Create Android project
+        run: |
+          npx cap add android
+          npx cap sync android
+
+      - name: Permissions, landscape and immersive full screen
+        run: |
+          python3 - <<'PY'
+          import pathlib, re
+          m = pathlib.Path("android/app/src/main/AndroidManifest.xml")
+          s = m.read_text()
+          perms = {
+              "android.permission.INTERNET": "",
+              "android.permission.READ_EXTERNAL_STORAGE": ' android:maxSdkVersion="32"',
+          }
+          for name, extra in perms.items():
+              if name not in s:
+                  s = s.replace("</manifest>", f'    <uses-permission android:name="{name}"{extra} />\n</manifest>')
+          if "screenOrientation" not in s:
+              s, n = re.subn(r"<activity\b", '<activity android:screenOrientation="sensorLandscape"', s, count=1)
+              assert n == 1, "activity tag not found"
+          m.write_text(s)
+
+          a = pathlib.Path("android/app/src/main/java/com/robixblender/studio/MainActivity.java")
+          a.write_text("""package com.robixblender.studio;
+
+          import android.os.Bundle;
+          import android.view.WindowManager;
+          import androidx.core.view.WindowCompat;
+          import androidx.core.view.WindowInsetsCompat;
+          import androidx.core.view.WindowInsetsControllerCompat;
+          import com.getcapacitor.BridgeActivity;
+
+          public class MainActivity extends BridgeActivity {
+              @Override
+              public void onCreate(Bundle savedInstanceState) {
+                  super.onCreate(savedInstanceState);
+                  getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                  immersive();
+              }
+
+              @Override
+              public void onWindowFocusChanged(boolean hasFocus) {
+                  super.onWindowFocusChanged(hasFocus);
+                  if (hasFocus) immersive();
+              }
+
+              private void immersive() {
+                  WindowCompat.setDecorFitsSystemWindows(getWindow(), false);
+                  WindowInsetsControllerCompat c = new WindowInsetsControllerCompat(getWindow(), getWindow().getDecorView());
+                  c.hide(WindowInsetsCompat.Type.systemBars());
+                  c.setSystemBarsBehavior(WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+              }
+          }
+          """)
+          PY
+
+      - name: Build debug APK
+        run: |
+          cd android
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon
+
+      - name: Rename APK
+        run: cp android/app/build/outputs/apk/debug/app-debug.apk RobixBlender.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: RobixBlender-debug
+          path: RobixBlender.apk
+          if-no-files-found: error
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: build-${{ github.run_number }}
+          name: RobixBlender build ${{ github.run_number }}
+          files: RobixBlender.apk
+          make_latest: true

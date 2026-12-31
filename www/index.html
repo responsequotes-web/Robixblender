@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+  <title>RobixBlender — Mobile 3D &amp; Roblox Studio</title>
+  <link rel="stylesheet" href="style.css">
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+      "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/",
+      "three-mesh-bvh": "https://cdn.jsdelivr.net/npm/three-mesh-bvh@0.8.3/build/index.module.js"
+    }
+  }
+  </script>
+</head>
+<body>
+  <canvas id="view"></canvas>
+
+  <header id="topbar">
+    <button data-act="hub">☰ Hub</button>
+    <span class="group" id="tools">
+      <button data-tool="select" class="on">Select</button>
+      <button data-tool="translate">Move</button>
+      <button data-tool="scale">Scale</button>
+      <button data-tool="rotate">Rotate</button>
+    </span>
+    <button data-act="snap" id="snapBtn">Snap 1</button>
+    <button data-act="add">＋ Part</button>
+    <button data-act="import">Import</button>
+    <button data-act="play" id="playBtn" class="green">▶ Play</button>
+    <button data-act="explorer">Explorer</button>
+    <button data-act="props">Props</button>
+    <button data-act="mcp" class="blue">AI / MCP</button>
+    <button data-act="publish" class="red">Publish</button>
+  </header>
+
+  <div id="pill" class="hidden">● Claude Connected</div>
+  <div id="cube"><div id="cubeBody">
+    <button data-face="front">Front</button><button data-face="back">Back</button>
+    <button data-face="right">Right</button><button data-face="left">Left</button>
+    <button data-face="top">Top</button><button data-face="bottom">Bot</button>
+  </div></div>
+
+  <aside id="explorer" class="panel hidden"><h3>Explorer</h3><div id="tree"></div></aside>
+  <aside id="props" class="panel right hidden"><h3>Properties</h3><div id="propBody"></div></aside>
+
+  <div id="stickL" class="stick"><i></i></div>
+  <div id="stickR" class="stick"><i></i></div>
+  <button id="jump" class="hidden">Jump</button>
+
+  <section id="timeline" class="closed">
+    <div class="bar">
+      <button id="tlToggle">▲ Timeline</button>
+      <button id="tlPlay">▶</button>
+      <button id="tlStop">■</button>
+      <button id="tlLoop" class="on">Loop</button>
+      <button id="tlKey">＋ Key</button>
+      <select id="tlEase"><option>linear</option><option selected>easeInOut</option><option>bounce</option></select>
+      <button id="tlClear">Clear keys</button>
+      <label>Len <input id="tlLen" type="number" min="1" max="120" value="120"></label>
+      <output id="tlFrame">0</output>
+    </div>
+    <input id="tlScrub" type="range" min="0" max="120" value="0">
+    <div id="tlTracks"></div>
+  </section>
+
+  <div id="hub" class="overlay">
+    <div class="card">
+      <h1>Robix<span>Blender</span></h1>
+      <p>Project Hub. Nothing is saved: export or publish before you close the app.</p>
+      <div class="grid">
+        <button data-new="baseplate">Baseplate</button>
+        <button data-new="rig">R15 animation demo</button>
+        <button data-new="empty">Empty scene</button>
+        <button data-new="resume">Resume</button>
+        <button data-act="import">Import 3D model</button>
+        <button data-act="mcp" class="blue">AI / MCP</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="modal" class="overlay hidden"><div class="card" id="modalCard"></div></div>
+  <div id="toast" class="hidden"></div>
+  <div id="boot">Loading 3D engine… (needs internet)</div>
+  <input id="file" type="file" multiple hidden>
+
+  <script>
+    window.addEventListener('error', (e) => {
+      const b = document.getElementById('boot');
+      if (b) b.textContent = 'Could not load: ' + (e.message || 'check your internet connection');
+    }, true);
+  </script>
+  <script type="module" src="src/main.js"></script>
+</body>
+</html>

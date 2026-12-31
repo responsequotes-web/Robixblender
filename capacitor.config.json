@@ -1,0 +1,10 @@
+{
+  "appId": "com.robixblender.studio",
+  "appName": "RobixBlender",
+  "webDir": "www",
+  "backgroundColor": "#0f1116",
+  "android": {
+    "allowMixedContent": true,
+    "backgroundColor": "#0f1116"
+  }
+}
