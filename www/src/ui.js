@@ -3,6 +3,7 @@ import { loadModel } from './meshLoader.js';
 import { PART_TYPES, MATERIALS } from './studio.js';
 import { serialize, publishPlace, exportRbxlx } from './publish.js';
 import { newSessionId } from './mcpClient.js';
+import { MESH_PRIMITIVES } from './meshOps.js';
 
 const $ = (s) => document.querySelector(s);
 const el = (tag, props = {}, ...kids) => {
@@ -14,13 +15,14 @@ const field = (label, ...kids) => el('div', { className: 'field' }, el('span', {
 const button = (text, onclick, className = '') => el('button', { textContent: text, onclick, className });
 
 export class UI {
-  constructor(studio, timeline, mcp) {
-    Object.assign(this, { studio, timeline, mcp });
+  constructor(studio, timeline, mcp, editMode) {
+    Object.assign(this, { studio, timeline, mcp, editMode });
     this.publishForm = { universeId: '', placeId: '', workerUrl: '', versionType: 'Saved', apiKey: '' };
     this.bindTop();
     this.bindSticks();
     this.bindTimeline();
     this.bindMenus();
+    this.bindEditMode();
     this.autoKey = false;
     // Registered after Studio's own listener, so scaled parts are already baked.
     studio.gizmo.addEventListener('dragging-changed', (e) => { if (!e.value) this.autoKeyNow(); });
@@ -63,11 +65,38 @@ export class UI {
 
   autoKeyNow() {
     const node = this.studio.selected;
-    if (!this.autoKey || !node || this.studio.playing) return;
+    if (!this.autoKey || !node || this.studio.playing || this.studio.editing) return;
     try {
       this.timeline.addKey(node, Math.round(this.timeline.frame), this.timeline.currentValues(node), $('#tlEase').value);
       this.dirtyTracks = true;
     } catch (e) { this.toast(e.message); }
+  }
+
+  bindEditMode() {
+    const edit = this.editMode;
+    const guard = (fn) => { try { fn(); } catch (e) { this.toast(e.message); } };
+    $('#editBtn').onclick = () => guard(() => {
+      if (edit.node) return edit.exit();
+      this.stopPlay();
+      edit.enter();
+    });
+    for (const b of document.querySelectorAll('#editBar button')) {
+      b.onclick = () => guard(() => {
+        const { mesh, op } = b.dataset;
+        if (mesh) edit.setMode(mesh);
+        else if (op === 'all') edit.selectAll();
+        else if (op === 'undo') edit.undo();
+        else edit.run(op);
+      });
+    }
+    edit.addEventListener('wantmove', () => $('[data-tool=translate]').click());
+    edit.addEventListener('change', () => {
+      const on = !!edit.node;
+      $('#editBar').classList.toggle('hidden', !on);
+      $('#editBtn').classList.toggle('on', on);
+      document.querySelectorAll('[data-mesh]').forEach((b) => b.classList.toggle('on', b.dataset.mesh === edit.mode));
+      $('#selLabel').textContent = on ? `${edit.node.name} · Edit Mode (${edit.selection.size} selected)` : this.studio.selected?.name || '';
+    });
   }
 
   bindMenus() {
@@ -86,7 +115,11 @@ export class UI {
     const menus = {
       File: () => [
         ['New / Project hub', act('hub')], ['Import 3D model…', act('import')],
-        ['Export / Publish…', act('publish')], ['Connect AI (MCP)…', act('mcp')],
+        ['Export / Publish…', act('publish')],
+        ['Export OBJ (.obj)', async () => {
+          try { await exportRbxlx(studio.exportOBJ(), 'RobixBlender.obj'); } catch (e) { this.toast(e.message); }
+        }],
+        ['Connect AI (MCP)…', act('mcp')],
       ],
       Edit: () => [
         ['Duplicate', withSelected((n) => studio.duplicate(n))],
@@ -97,8 +130,12 @@ export class UI {
           this.toast(`Snap ${studio.snap || 'off'}`);
         }],
       ],
-      Add: () => [...PART_TYPES, 'R15Rig', 'Model'].map((t) => [t === 'R15Rig' ? 'R15 Dummy' : t, add(t)]),
+      Add: () => [
+        ...MESH_PRIMITIVES.map((p) => [`Mesh ${p}`, () => this.addMesh(p)]),
+        ...[...PART_TYPES, 'R15Rig', 'Model'].map((t) => [t === 'R15Rig' ? 'R15 Dummy' : t, add(t)]),
+      ],
       Object: () => [
+        ['Toggle Edit Mode', () => $('#editBtn').click()],
         ['Focus selected', withSelected((n) => studio.focus(n))],
         ['Insert keyframe', () => $('#tlKey').click()],
         ['Clear keyframes', () => $('#tlClear').click()],
@@ -129,6 +166,16 @@ export class UI {
   setShading(mode) {
     this.studio.setShading(mode);
     document.querySelectorAll('#shading button').forEach((b) => b.classList.toggle('on', b.dataset.shade === mode));
+  }
+
+  addMesh(primitive) {
+    const { studio } = this;
+    const t = studio.orbit.target;
+    const node = studio.createMesh({ primitive, name: primitive[0].toUpperCase() + primitive.slice(1) });
+    const y = studio.worldTransform(node).position.y;
+    studio.setTransform(node, [Math.round(t.x), y, Math.round(t.z)]);
+    studio.select(node);
+    studio.changed();
   }
 
   addObject(type) {
@@ -173,6 +220,7 @@ export class UI {
       if (tool) {
         document.querySelectorAll('#tools button').forEach((x) => x.classList.toggle('on', x === b));
         studio.setTool(tool);
+        if (this.editMode.node) this.editMode.placePivot();
       }
       if (face) studio.viewFrom(face);
       if (start) this.newProject(start);
@@ -196,6 +244,7 @@ export class UI {
     },
     play(b) {
       const on = !this.studio.playing;
+      this.editMode.exit();
       this.studio.setPlaying(on);
       b.textContent = on ? '■ Stop' : '▶ Play';
       document.body.classList.toggle('playing', on);
@@ -256,7 +305,7 @@ export class UI {
     const walk = (parent, depth) => {
       for (const n of studio.nodes.values()) {
         if (n.parent !== parent || n === studio.avatar) continue;
-        const icon = { Model: '📁', Mesh: '🔷', Spawn: '⭐', Sphere: '●', Cylinder: '⬭', Wedge: '◢' }[n.type] || '■';
+        const icon = { Model: '📁', Mesh: '🔷', Spawn: '⭐', Sphere: '●', Cylinder: '⬭', Wedge: '◢', EditMesh: '🔺' }[n.type] || '■';
         const row = button(`${icon} ${n.name}`, () => studio.select(n),
           `row${studio.selected === n ? ' on' : ''}`);
         row.style.paddingLeft = `${8 + depth * 12}px`;

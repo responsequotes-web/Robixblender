@@ -31,7 +31,9 @@ Good to know:
 - The Worker URL and Session ID are remembered on the device; the scene is not saved.
 - Android may freeze a background app. If the AI gets a timeout, use split screen, or run the AI on another device.
 
-Tools: `get_scene_hierarchy`, `get_view`, `add_primitive`, `build_model`, `transform_object`, `set_material`, `rename_object`, `parent_object`, `duplicate_object`, `delete_object`, `select_object`, `set_camera`, `set_keyframe`, `animate_object`, `delete_keyframes`, `set_timeline`, `play_animation`, `pause_animation`, `stop_animation`, `get_rbxlx_code`.
+Tools: `get_scene_hierarchy`, `get_view`, `add_primitive`, `build_model`, `transform_object`, `set_material`, `rename_object`, `parent_object`, `duplicate_object`, `delete_object`, `select_object`, `set_camera`, `set_keyframe`, `animate_object`, `delete_keyframes`, `set_timeline`, `play_animation`, `pause_animation`, `stop_animation`, `create_mesh`, `convert_to_mesh`, `get_mesh`, `edit_mesh`, `export_obj`, `get_rbxlx_code`.
+
+**Mesh Engine 2.0:** select a part and tap **Edit** to move, rotate or scale vertices and faces, extrude, inset, subdivide, merge, delete and undo. **File → Export OBJ** saves the real geometry (upload it in Roblox Studio to get a MeshPart).
 
 ## 4. Publish to Roblox
 1. Creator Dashboard → **API keys** → create a key with **universe-places → Write** for your experience (to publish live, also add the publish operation if it is listed).
@@ -41,6 +43,7 @@ Tools: `get_scene_hierarchy`, `get_view`, `add_primitive`, `build_model`, `trans
 **Uploading replaces the whole place.** Scripts, terrain and anything else not in your RobixBlender scene will be gone from that new version. Only use your own Worker, because your API key passes through it.
 
 ## Limits
+- Edited meshes export to `.rbxlx` as placeholder boxes too; use OBJ for their shape.
 - Imported `.glb/.gltf/.obj` meshes export as placeholder boxes (Roblox meshes need uploaded asset IDs).
 - Timeline animations play in RobixBlender only; they are not exported.
 - The R15 dummy exports as anchored parts, without Motor6D joints or a Humanoid.

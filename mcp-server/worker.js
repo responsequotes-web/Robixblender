@@ -81,6 +81,27 @@ const TOOLS = [
   tool("play_animation", "Play the timeline, optionally from a frame.", { from: frameNo, loop: { type: "boolean" } }),
   tool("pause_animation", "Pause the timeline."),
   tool("stop_animation", "Stop the timeline and return to frame 0."),
+  tool("create_mesh", "Create an editable polygon mesh from a primitive, or from your own vertices and faces (local studs, counter-clockwise seen from outside).",
+    {
+      ...pick("name", "parent", "position", "rotation", "color", "material"),
+      primitive: { type: "string", enum: ["cube", "plane", "wedge", "cylinder", "sphere"] },
+      size: vec("Size of the primitive in studs"),
+      vertices: { type: "array", items: vec("x, y, z"), maxItems: 5000 },
+      faces: { type: "array", items: { type: "array", items: { type: "integer", minimum: 0 }, minItems: 3 }, maxItems: 5000 },
+    }),
+  tool("convert_to_mesh", "Turn a Block, Wedge, Cylinder or Sphere part into an editable mesh.", { target }, ["target"]),
+  tool("get_mesh", "Vertices and faces (with index, centre and normal) of an editable mesh. Call before edit_mesh.", { target }, ["target"]),
+  tool("edit_mesh", "Edit an editable mesh. extrude/inset/delete_faces need faces; merge_vertices needs vertices; transform_vertices takes vertices or faces; subdivide without faces splits everything.",
+    {
+      target,
+      operation: { type: "string", enum: ["extrude", "inset", "subdivide", "delete_faces", "merge_vertices", "transform_vertices"] },
+      faces: { type: "array", items: { type: "integer", minimum: 0 } },
+      vertices: { type: "array", items: { type: "integer", minimum: 0 } },
+      distance: { type: "number", description: "extrude distance in studs (default 1)" },
+      amount: { type: "number", description: "inset fraction between 0 and 1 (default 0.25)" },
+      translate: vec("studs, local"), rotate: vec("degrees about the selection centre"), scale: vec("multiplier about the selection centre"),
+    }, ["target", "operation"]),
+  tool("export_obj", "Wavefront OBJ text of the scene's parts and meshes, or of one object.", { target }),
   tool("get_rbxlx_code", "The .rbxlx XML of the scene (rest pose; animations and mesh geometry are not included)."),
 ];
 

@@ -49,11 +49,16 @@ export function serialize(studio, timeline) {
       }
       const w = studio.worldTransform(node);
       const scale = node.obj.getWorldScale(new THREE.Vector3());
-      if (node.type === 'Mesh') {
+      if (node.type === 'Mesh' || node.type === 'EditMesh') {
         // Mesh geometry needs an uploaded asset id, so export a placeholder box.
-        const centre = node.obj.localToWorld(node.bounds.centre.clone());
-        return part('Part', `${node.name}_MeshPlaceholder`, centre, w.quaternion, node.bounds.size.clone().multiply(scale),
-          { color: '#a3a2a5', material: 'Plastic', transparency: 0.5, anchored: true, canCollide: node.canCollide });
+        const edited = node.type === 'EditMesh';
+        const centre = edited
+          ? node.body.localToWorld(new THREE.Box3().setFromPoints(node.mesh.verts.map((v) => new THREE.Vector3(...v))).getCenter(new THREE.Vector3()))
+          : node.obj.localToWorld(node.bounds.centre.clone());
+        const box = part('Part', `${node.name}_MeshPlaceholder`, centre, w.quaternion, (edited ? node.size : node.bounds.size).clone().multiply(scale),
+          { color: edited ? node.color : '#a3a2a5', material: edited ? node.material : 'Plastic', transparency: 0.5, anchored: true, canCollide: node.canCollide });
+        const nested = children();
+        return nested ? box.replace(/<\/Item>$/, `${nested}</Item>`) : box;
       }
       const size = node.size.clone().multiply(scale);
       const cls = node.type === 'Wedge' ? 'WedgePart' : node.type === 'Spawn' ? 'SpawnLocation' : 'Part';

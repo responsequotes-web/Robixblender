@@ -38,6 +38,7 @@
     <button data-tool="translate" title="Move">✥<small>Move</small></button>
     <button data-tool="rotate" title="Rotate">⟳<small>Rotate</small></button>
     <button data-tool="scale" title="Scale">⤢<small>Scale</small></button>
+    <button id="editBtn" title="Edit Mode">✎<small>Edit</small></button>
     <button data-act="add" id="addBtn" title="Add">＋</button>
   </nav>
 
@@ -48,6 +49,11 @@
   <div id="axes">
     <button class="x" data-face="right">X</button><button class="y" data-face="top">Y</button><button class="z" data-face="back">Z</button>
     <button class="x neg" data-face="left"></button><button class="y neg" data-face="bottom"></button><button class="z neg" data-face="front"></button>
+  </div>
+  <div id="editBar" class="hidden">
+    <button data-mesh="vertex">Vertex</button><button data-mesh="face" class="on">Face</button><button data-op="all">All</button>
+    <button data-op="extrude">Extrude</button><button data-op="inset">Inset</button><button data-op="subdivide">Subdivide</button>
+    <button data-op="merge_vertices">Merge</button><button data-op="delete_faces">Delete</button><button data-op="undo">Undo</button>
   </div>
   <div id="pill" class="hidden">● AI Connected</div>
 

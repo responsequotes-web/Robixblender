@@ -87,3 +87,14 @@ code { display:block; word-break:break-all; background:#1a1a1a; padding:8px; bor
 .dot::before { content:'● '; color:var(--red); } .dot.wait::before { color:#facc15; } .dot.ok::before { color:var(--green); }
 #toast { position:fixed; top:46px; left:50%; transform:translateX(-50%); background:var(--header); border:1px solid #555; border-radius:6px; padding:7px 14px; z-index:20; max-width:90vw; }
 #boot { position:fixed; inset:0; display:flex; align-items:center; justify-content:center; background:var(--header); z-index:30; padding:20px; text-align:center; }
+
+#editBar { position:fixed; bottom:calc(var(--tl) + 5px); left:calc(var(--left) + 5px); max-width:calc(100% - var(--left) - var(--right) - 10px); display:flex; gap:3px; overflow-x:auto; padding:3px; background:var(--header); border-radius:6px; z-index:4; }
+#editBar button { flex:none; min-height:32px; }
+body.playing #editBar { display:none; }
+/* Short landscape phones: fit the whole tool column without scrolling. */
+@media (max-height:480px) {
+  #tools { gap:1px; padding:2px 0; }
+  #tools button, #addBtn { min-height:29px; height:29px; }
+  #addBtn { width:29px; }
+  #tools small { display:none; }
+}

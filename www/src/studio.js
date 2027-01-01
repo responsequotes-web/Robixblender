@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { TransformControls } from 'three/addons/controls/TransformControls.js';
 import { triangleCount } from './meshLoader.js';
+import * as ops from './meshOps.js';
 
 const DEG = Math.PI / 180;
 export const PART_TYPES = ['Block', 'Wedge', 'Cylinder', 'Sphere', 'Spawn'];
@@ -54,12 +55,30 @@ function makeMaterial(name, color, transparency) {
     color,
     roughness: ['SmoothPlastic', 'Glass', 'Ice', 'Marble'].includes(name) ? 0.2 : 0.75,
     metalness: ['Metal', 'Foil', 'DiamondPlate', 'CorrodedMetal'].includes(name) ? 0.7 : 0,
+    side: THREE.FrontSide,
     transparent: transparency > 0 || name === 'ForceField',
     opacity: name === 'ForceField' ? 0.4 * (1 - transparency) : 1 - transparency,
   });
   if (name === 'Neon') { m.emissive.set(color); m.emissiveIntensity = 0.8; }
   return m;
 }
+
+/** Flat-shaded triangles for a polygon mesh, remembering which face each came from. */
+function polygonGeometry(mesh) {
+  const points = [], faceOfTriangle = [];
+  mesh.faces.forEach((f, face) => {
+    for (let k = 1; k < f.length - 1; k++) {
+      points.push(...mesh.verts[f[0]], ...mesh.verts[f[k]], ...mesh.verts[f[k + 1]]);
+      faceOfTriangle.push(face);
+    }
+  });
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(points, 3));
+  g.computeVertexNormals();
+  return { g, faceOfTriangle };
+}
+
+const boundsOf = (mesh) => new THREE.Box3().setFromPoints(mesh.verts.map((v) => new THREE.Vector3(...v)));
 
 function studTexture() {
   const c = document.createElement('canvas');
@@ -210,6 +229,7 @@ export class Studio extends EventTarget {
     const type = spec.type || 'Block';
     if (type === 'R15Rig') return this.createRig(spec, parent);
     if (type === 'Model') return this.createModel(spec.name, spec.position, parent);
+    if (type === 'EditMesh') return this.createMesh(spec, parent);
     if (!PART_TYPES.includes(type)) throw new Error(`Unknown type: ${type}`);
 
     const defaults = type === 'Spawn' ? [6, 1, 6] : type === 'Sphere' ? [4, 4, 4] : [4, 1.2, 2];
@@ -228,6 +248,87 @@ export class Studio extends EventTarget {
     this.setLook(node, spec);
     this.setTransform(node, spec.position || [0, size.y / 2, 0], spec.rotation);
     return node;
+  }
+
+  // ---------- Mesh Engine 2.0 ----------
+
+  /** Editable polygon mesh, from a primitive name or raw vertices and faces (local space, studs). */
+  createMesh(spec = {}, parent = null) {
+    const size = vec3(spec.size, new THREE.Vector3(4, 4, 4));
+    const mesh = spec.vertices || spec.faces
+      ? ops.clone(ops.validate({ verts: spec.vertices, faces: spec.faces }))
+      : ops.primitive(spec.primitive || 'cube', size.toArray());
+    const node = {
+      type: 'EditMesh', parent, mesh, size: new THREE.Vector3(),
+      name: spec.name || 'Mesh',
+      color: '#a3a2a5', material: 'Plastic', transparency: 0, anchored: true, canCollide: true,
+      obj: new THREE.Group(),
+    };
+    node.body = new THREE.Mesh(new THREE.BufferGeometry());
+    node.obj.add(node.body);
+    this.rebuildMesh(node);
+    this.register(node);
+    this.setLook(node, spec);
+    const halfHeight = node.size.y / 2;
+    this.setTransform(node, spec.position || [0, halfHeight, 0], spec.rotation);
+    return node;
+  }
+
+  rebuildMesh(node) {
+    const { g, faceOfTriangle } = polygonGeometry(node.mesh);
+    node.body.geometry.dispose();
+    node.body.geometry = g;
+    node.body.userData.faceOfTriangle = faceOfTriangle;
+    boundsOf(node.mesh).getSize(node.size);
+  }
+
+  /** Turn a part into an editable mesh, keeping its id, children and keyframes. */
+  convertToMesh(node) {
+    if (node.type === 'EditMesh') return node;
+    const kinds = { Block: 'cube', Wedge: 'wedge', Cylinder: 'cylinder', Sphere: 'sphere' };
+    if (!kinds[node.type] || node.limb) throw new Error('Only Block, Wedge, Cylinder and Sphere parts can be edited');
+    node.mesh = ops.primitive(kinds[node.type], node.size.toArray());
+    node.type = 'EditMesh';
+    node.body.geometry = new THREE.BufferGeometry(); // the old one is shared
+    node.body.scale.set(1, 1, 1);
+    this.rebuildMesh(node);
+    this.setLook(node, {});
+    this.changed();
+    return node;
+  }
+
+  /** One mesh operation, applied to a copy so a bad request changes nothing. */
+  editMesh(node, operation, args = {}) {
+    if (node.type !== 'EditMesh') throw new Error('Not an editable mesh; use convert_to_mesh first');
+    const mesh = ops.clone(node.mesh);
+    if (operation === 'extrude') ops.extrude(mesh, args.faces, args.distance);
+    else if (operation === 'inset') ops.inset(mesh, args.faces, args.amount);
+    else if (operation === 'subdivide') ops.subdivide(mesh, args.faces);
+    else if (operation === 'delete_faces') ops.deleteFaces(mesh, args.faces);
+    else if (operation === 'merge_vertices') ops.mergeVertices(mesh, args.vertices);
+    else if (operation === 'transform_vertices') {
+      ops.transformVertices(mesh, args.vertices || ops.vertsOfFaces(mesh, args.faces || []), args);
+    } else throw new Error(`Unknown operation: ${operation}`);
+    ops.validate(mesh);
+    node.mesh = mesh;
+    this.rebuildMesh(node);
+    this.changed();
+    return node;
+  }
+
+  /** OBJ text of every part and editable mesh (or one of them), in world space. */
+  exportOBJ(only) {
+    const kinds = { Block: 'cube', Spawn: 'cube', Wedge: 'wedge', Cylinder: 'cylinder', Sphere: 'sphere' };
+    const list = [...this.nodes.values()].filter((n) => n.size && (!only || this.isInside(n, only)));
+    if (!list.length) throw new Error('Nothing to export');
+    return ops.toOBJ(list.map((n) => {
+      const mesh = n.mesh || ops.primitive(kinds[n.type]);
+      n.body.updateWorldMatrix(true, false);
+      // Primitives are built at 4 studs; body.scale holds the real size.
+      const unit = n.mesh ? 1 : 0.25;
+      const verts = mesh.verts.map((v) => new THREE.Vector3(...v).multiplyScalar(unit).applyMatrix4(n.body.matrixWorld).toArray());
+      return { name: this.path(n), verts, faces: mesh.faces };
+    }));
   }
 
   createRig(spec = {}, parent = null) {
@@ -287,6 +388,8 @@ export class Studio extends EventTarget {
     if (p.canCollide !== undefined) node.canCollide = !!p.canCollide;
     node.body.material?.dispose();
     node.body.material = makeMaterial(node.material, node.color, node.transparency);
+    // Hand-made faces may point either way, so draw both sides of editable meshes.
+    if (node.type === 'EditMesh') node.body.material.side = THREE.DoubleSide;
   }
 
   /** World position of the object's centre and its world orientation. */
@@ -320,6 +423,12 @@ export class Studio extends EventTarget {
     if (!node.size) throw new Error('Only parts have a size; scale Models with animate_object or the Scale tool');
     const v = vec3(size, node.size);
     v.set(Math.max(0.05, Math.abs(v.x)), Math.max(0.05, Math.abs(v.y)), Math.max(0.05, Math.abs(v.z)));
+    if (node.mesh) {
+      // Resize by stretching the vertices; a flat axis stays flat.
+      const ratio = ['x', 'y', 'z'].map((k) => (node.size[k] > 1e-6 ? v[k] / node.size[k] : 1));
+      node.mesh.verts = node.mesh.verts.map((p) => p.map((n, i) => n * ratio[i]));
+      return this.rebuildMesh(node);
+    }
     node.size.copy(v);
     node.body.scale.copy(v);
   }
@@ -358,7 +467,10 @@ export class Studio extends EventTarget {
           m.dispose();
         }
       });
-    } else node.body?.material.dispose(); // part geometry is shared
+    } else {
+      node.body?.material.dispose();
+      if (node.mesh) node.body.geometry.dispose(); // part geometry is shared
+    }
     node.obj.removeFromParent();
     this.nodes.delete(node.id);
     this.dispatchEvent(new CustomEvent('removed', { detail: node.id }));
@@ -375,6 +487,7 @@ export class Studio extends EventTarget {
     w.position.x += node.size.x + 1;
     const copy = this.create({
       type: node.type, name: node.name, size: node.size.toArray(), color: node.color, material: node.material,
+      vertices: node.mesh?.verts, faces: node.mesh?.faces,
       transparency: node.transparency, anchored: node.anchored, canCollide: node.canCollide,
       position: w.position.toArray(), rotation: w.rotation,
     }, node.parent);
@@ -414,6 +527,7 @@ export class Studio extends EventTarget {
         anchored: node.anchored, canCollide: node.canCollide, triangles: triangleCount(node.body),
       });
     }
+    if (node.mesh) Object.assign(out, { vertices: node.mesh.verts.length, faces: node.mesh.faces.length });
     if (node.type === 'Mesh') Object.assign(out, { size: arr(node.bounds.size.clone().multiply(node.obj.scale)), triangles: node.triangles });
     return out;
   }
@@ -422,7 +536,7 @@ export class Studio extends EventTarget {
 
   select(node) {
     this.selected = node;
-    this.outline.visible = !!node;
+    this.outline.visible = !!node && !this.editing;
     if (node) this.outline.setFromObject(node.obj);
     this.refreshGizmo();
     this.dispatchEvent(new Event('select'));
@@ -431,6 +545,7 @@ export class Studio extends EventTarget {
   setTool(tool) { this.tool = tool; this.refreshGizmo(); }
 
   refreshGizmo() {
+    if (this.editing) return; // Edit Mode drives the gizmo
     if (this.selected && !this.playing && this.tool && this.tool !== 'select') {
       this.gizmo.setMode(this.tool);
       this.gizmo.setSpace(this.tool === 'translate' ? 'world' : 'local');
@@ -471,6 +586,7 @@ export class Studio extends EventTarget {
     canvas.addEventListener('pointerup', (e) => {
       if (!start || this.playing || this.gizmo.dragging) return;
       if (Math.hypot(e.clientX - start.x, e.clientY - start.y) > 8 || performance.now() - start.t > 500) return;
+      if (this.pick) return this.pick(e.clientX, e.clientY);
       const r = canvas.getBoundingClientRect();
       this.raycaster.setFromCamera(new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1), this.camera);
       this.raycaster.far = Infinity;

@@ -1,4 +1,5 @@
 import { serialize } from './publish.js';
+import { centroid, faceNormal } from './meshOps.js';
 
 const STORE = 'robix-mcp';
 const SESSION_RE = /^[A-Za-z0-9_-]{16,64}$/;
@@ -264,6 +265,40 @@ export class McpClient extends EventTarget {
         if (name === 'stop_animation') timeline.stop();
         timeline.changed();
         return state();
+      case 'create_mesh':
+        return timeline.atRest(() => {
+          const parent = args.parent ? studio.find(args.parent) : null;
+          const node = studio.createMesh(args, parent);
+          studio.changed();
+          return { id: node.id, path: studio.path(node), vertices: node.mesh.verts.length, faces: node.mesh.faces.length };
+        });
+      case 'convert_to_mesh': {
+        const node = studio.find(args.target);
+        timeline.atRest(() => studio.convertToMesh(node));
+        timeline.apply();
+        return info(node);
+      }
+      case 'get_mesh': {
+        const node = studio.find(args.target);
+        if (!node.mesh) throw new Error('Not an editable mesh; use convert_to_mesh first');
+        const round = (v) => v.map((n) => Math.round(n * 1000) / 1000);
+        return {
+          space: 'local studs', vertices: node.mesh.verts.map(round),
+          faces: node.mesh.faces.map((f, index) => ({
+            index, vertices: f, centre: round(centroid(f.map((i) => node.mesh.verts[i]))), normal: round(faceNormal(node.mesh, f)),
+          })),
+        };
+      }
+      case 'edit_mesh': {
+        const node = studio.find(args.target);
+        studio.editMesh(node, args.operation, args);
+        return { ...info(node), note: 'Vertex and face indices may have changed; call get_mesh again before the next edit' };
+      }
+      case 'export_obj': {
+        const obj = timeline.atRest(() => studio.exportOBJ(args.target ? studio.find(args.target) : null));
+        if (obj.length > 150000) throw new Error('OBJ is too large to return; use File > Export OBJ in the app');
+        return obj;
+      }
       case 'get_rbxlx_code': {
         const xml = serialize(studio, timeline);
         if (xml.length > 150000) throw new Error(`The XML is ${xml.length} characters, too large to return. Export it from the Publish screen.`);

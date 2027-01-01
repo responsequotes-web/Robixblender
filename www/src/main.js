@@ -3,6 +3,7 @@ import { Studio } from './studio.js';
 import { Timeline } from './timeline.js';
 import { McpClient } from './mcpClient.js';
 import { UI } from './ui.js';
+import { EditMode } from './editMode.js';
 
 const canvas = document.getElementById('view');
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
@@ -11,7 +12,8 @@ renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
 const studio = new Studio(renderer, canvas);
 const timeline = new Timeline(studio);
 const mcp = new McpClient(studio, timeline);
-const ui = new UI(studio, timeline, mcp);
+const editMode = new EditMode(studio, canvas);
+const ui = new UI(studio, timeline, mcp, editMode);
 
 function resize() {
   const w = canvas.clientWidth || 1, h = canvas.clientHeight || 1;
@@ -33,4 +35,4 @@ renderer.setAnimationLoop(() => {
 });
 
 document.getElementById('boot').remove();
-window.robix = { studio, timeline, mcp, ui };
+window.robix = { studio, timeline, mcp, ui, editMode };
