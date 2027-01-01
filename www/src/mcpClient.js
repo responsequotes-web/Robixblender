@@ -2,10 +2,11 @@ import { serialize } from './publish.js';
 import { centroid, faceNormal } from './meshOps.js';
 
 const STORE = 'robix-mcp';
+export const DEFAULT_WORKER = 'https://robixblender.responsequotes.workers.dev';
 const SESSION_RE = /^[A-Za-z0-9_-]{16,64}$/;
 const load = () => { try { return JSON.parse(localStorage.getItem(STORE)) || {}; } catch { return {}; } };
 
-export const newSessionId = () => [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, '0')).join('');
+export const newSessionId = () => 'robix-' + [...crypto.getRandomValues(new Uint8Array(12))].map((b) => b.toString(16).padStart(2, '0')).join('');
 
 export class McpClient extends EventTarget {
   constructor(studio, timeline) {
@@ -13,8 +14,10 @@ export class McpClient extends EventTarget {
     this.studio = studio;
     this.timeline = timeline;
     const saved = load();
-    this.base = saved.base || '';
+    this.base = saved.base || DEFAULT_WORKER;
     this.session = saved.session || newSessionId();
+    // Save straight away so the link stays the same after the app restarts.
+    try { localStorage.setItem(STORE, JSON.stringify({ base: this.base, session: this.session })); } catch { /* not kept */ }
     this.status = 'Disconnected';
     this.socket = null;
     this.wanted = false;

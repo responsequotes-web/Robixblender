@@ -22,7 +22,7 @@ From a computer: `cd mcp-server && npx wrangler deploy`.
 If you deployed the older version of this Worker, delete it in Cloudflare first (or change its root directory only after deleting), because the Durable Object class was renamed.
 
 ## 3. Connect an AI
-1. In the app tap **Connect AI (MCP)**, paste the Worker address, tap **Connect**, then **Copy MCP link** (`https://<worker>/mcp?session=<id>`).
+1. In the app tap **Connect AI (MCP)**, paste the Worker address, tap **Connect**, then **Copy MCP URL** (`https://<worker>/mcp?session=<id>`).
 2. Add that link as a custom connector / MCP server with no authentication. In Claude: **Settings → Connectors → Add custom connector**. ChatGPT needs developer mode for custom MCP apps.
 3. Ask: *"Read my scene, build a small house and animate the door."*
 

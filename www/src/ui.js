@@ -6,6 +6,25 @@ import { newSessionId } from './mcpClient.js';
 import { MESH_PRIMITIVES } from './meshOps.js';
 
 const $ = (s) => document.querySelector(s);
+
+/** Clipboard API first, then the old textarea trick for Android WebViews that refuse it. */
+async function copyText(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch { /* fall through */ }
+  const area = document.createElement('textarea');
+  area.value = text;
+  area.readOnly = true; // stops the keyboard popping up
+  area.style.cssText = 'position:fixed;opacity:0;left:0;top:0';
+  document.body.append(area);
+  area.select();
+  area.setSelectionRange(0, text.length);
+  let ok = false;
+  try { ok = document.execCommand('copy'); } catch { /* not supported */ }
+  area.remove();
+  return ok;
+}
 const el = (tag, props = {}, ...kids) => {
   const node = Object.assign(document.createElement(tag), props);
   node.append(...kids);
@@ -495,22 +514,31 @@ export class UI {
       this.mcpView?.();
       return true;
     };
+    // Update the link while typing, without reconnecting on every letter.
+    worker.oninput = session.oninput = () => {
+      const base = worker.value.trim().replace(/\/+$/, '');
+      link.textContent = base ? `${/^https?:\/\//.test(base) ? '' : 'https://'}${base}/mcp?session=${session.value.trim()}` : 'Enter your Worker URL';
+    };
     worker.onchange = session.onchange = apply;
+    let copiedTimer;
+    const copy = button('Copy MCP URL', async () => {
+      if (!apply()) return;
+      if (!mcp.url) return this.toast('Enter your Worker URL first');
+      if (!(await copyText(mcp.url))) return this.toast('Long-press the link to copy it');
+      copy.textContent = 'Copied!';
+      clearTimeout(copiedTimer);
+      copiedTimer = setTimeout(() => (copy.textContent = 'Copy MCP URL'), 2000);
+    }, 'green copy');
     this.modal(
       el('h2', { textContent: 'Connect AI (MCP)' }),
       el('p', { textContent: 'Connect here, then add the link below to Claude, ChatGPT or another MCP client. Anyone with the link can edit your scene.' }),
       field('Cloudflare Worker URL', worker),
       field('Session ID', el('div', { className: 'inline' }, session,
         button('New', () => { session.value = newSessionId(); apply(); }))),
-      status, field('MCP link (keep it private)', link),
+      status, field('MCP URL (keep it private)', el('div', { className: 'inline' }, link, copy)),
       el('div', { className: 'actions' },
         button('Connect', () => { try { mcp.connect(worker.value, session.value); apply(); } catch (e) { this.toast(e.message); } }, 'blue'),
-        button('Disconnect', () => mcp.disconnect()),
-        button('Copy MCP link', async () => {
-          if (!apply()) return;
-          if (!mcp.url) return this.toast('Enter your Worker URL first');
-          try { await navigator.clipboard.writeText(mcp.url); this.toast('MCP link copied'); } catch { this.toast('Long-press the link to copy it'); }
-        }, 'green')),
+        button('Disconnect', () => mcp.disconnect())),
     );
     this.mcpView = () => {
       const s = mcp.status;

@@ -98,3 +98,5 @@ body.playing #editBar { display:none; }
   #addBtn { width:29px; }
   #tools small { display:none; }
 }
+.inline code { flex:1; min-width:0; }
+button.copy { flex:none; min-width:130px; min-height:44px; font-weight:700; }
