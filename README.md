@@ -35,7 +35,7 @@ Tools: `get_scene_hierarchy`, `get_view`, `add_primitive`, `build_model`, `trans
 
 ## 4. Publish to Roblox
 1. Creator Dashboard → **API keys** → create a key with **universe-places → Write** for your experience (to publish live, also add the publish operation if it is listed).
-2. In the app tap **Publish**, fill in the key, Universe ID, Place ID and Worker address.
+2. In the app tap **Export**, fill in the key, Universe ID, Place ID and Worker address.
 3. Start with **Saved** on a **test place**.
 
 **Uploading replaces the whole place.** Scripts, terrain and anything else not in your RobixBlender scene will be gone from that new version. Only use your own Worker, because your API key passes through it.

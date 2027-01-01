@@ -14,11 +14,13 @@ const mcp = new McpClient(studio, timeline);
 const ui = new UI(studio, timeline, mcp);
 
 function resize() {
-  renderer.setSize(window.innerWidth, window.innerHeight, false);
-  studio.camera.aspect = window.innerWidth / window.innerHeight;
+  const w = canvas.clientWidth || 1, h = canvas.clientHeight || 1;
+  renderer.setSize(w, h, false);
+  studio.camera.aspect = w / h;
   studio.camera.updateProjectionMatrix();
 }
-window.addEventListener('resize', resize);
+// The viewport changes size when panels open, close or hide for playtest.
+new ResizeObserver(resize).observe(canvas);
 resize();
 
 const clock = new THREE.Clock();

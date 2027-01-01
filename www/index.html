@@ -19,50 +19,66 @@
   <canvas id="view"></canvas>
 
   <header id="topbar">
-    <button data-act="hub">☰ Hub</button>
-    <span class="group" id="tools">
-      <button data-tool="select" class="on">Select</button>
-      <button data-tool="translate">Move</button>
-      <button data-tool="scale">Scale</button>
-      <button data-tool="rotate">Rotate</button>
-    </span>
-    <button data-act="snap" id="snapBtn">Snap 1</button>
-    <button data-act="add">＋ Part</button>
-    <button data-act="import">Import</button>
-    <button data-act="play" id="playBtn" class="green">▶ Play</button>
-    <button data-act="explorer">Explorer</button>
-    <button data-act="props">Props</button>
-    <button data-act="mcp" class="blue">Connect AI (MCP)</button>
-    <button data-act="publish" class="red">Publish</button>
+    <button data-act="hub" title="Project hub">‹</button>
+    <button data-menu="File">File</button>
+    <button data-menu="Edit">Edit</button>
+    <button data-menu="Add">Add</button>
+    <button data-menu="Object">Object</button>
+    <button data-menu="Render">Render</button>
+    <span class="space"></span>
+    <button data-act="play" id="playBtn">▶ Play</button>
+    <button data-act="mcp">Connect AI (MCP)</button>
+    <button data-act="publish" class="blue">Export</button>
+    <button data-act="sidebar" title="Side panel">▤</button>
   </header>
+  <div id="menu" class="hidden"></div>
 
+  <nav id="tools">
+    <button data-tool="select" class="on" title="Select">➤<small>Select</small></button>
+    <button data-tool="translate" title="Move">✥<small>Move</small></button>
+    <button data-tool="rotate" title="Rotate">⟳<small>Rotate</small></button>
+    <button data-tool="scale" title="Scale">⤢<small>Scale</small></button>
+    <button data-act="add" id="addBtn" title="Add">＋</button>
+  </nav>
+
+  <div id="viewLabel">Perspective<span id="selLabel"></span></div>
+  <div id="shading">
+    <button data-shade="wire">Wire</button><button data-shade="solid" class="on">Solid</button><button data-shade="rendered">Rendered</button>
+  </div>
+  <div id="axes">
+    <button class="x" data-face="right">X</button><button class="y" data-face="top">Y</button><button class="z" data-face="back">Z</button>
+    <button class="x neg" data-face="left"></button><button class="y neg" data-face="bottom"></button><button class="z neg" data-face="front"></button>
+  </div>
   <div id="pill" class="hidden">● AI Connected</div>
-  <div id="cube"><div id="cubeBody">
-    <button data-face="front">Front</button><button data-face="back">Back</button>
-    <button data-face="right">Right</button><button data-face="left">Left</button>
-    <button data-face="top">Top</button><button data-face="bottom">Bot</button>
-  </div></div>
 
-  <aside id="explorer" class="panel hidden"><h3>Explorer</h3><div id="tree"></div></aside>
-  <aside id="props" class="panel right hidden"><h3>Properties</h3><div id="propBody"></div></aside>
+  <aside id="sidebar">
+    <h3>Outliner</h3><div id="tree"></div>
+    <div id="propBody"></div>
+  </aside>
 
-  <div id="stickL" class="stick"><i></i></div>
-  <div id="stickR" class="stick"><i></i></div>
+  <div id="stickL" class="stick hidden"><i></i></div>
+  <div id="stickR" class="stick hidden"><i></i></div>
   <button id="jump" class="hidden">Jump</button>
 
-  <section id="timeline" class="closed">
+  <section id="timeline">
     <div class="bar">
-      <button id="tlToggle">▲ Timeline</button>
-      <button id="tlPlay">▶</button>
-      <button id="tlStop">■</button>
+      <button id="tlToggle">▼ Timeline</button>
+      <button id="tlAuto">● Auto Key</button>
       <button id="tlLoop" class="on">Loop</button>
-      <button id="tlKey">＋ Key</button>
+      <span class="space"></span>
+      <span class="transport">
+        <button id="tlStop" title="Start">⏮</button><button id="tlPrev" title="Back 1 frame">◀</button>
+        <button id="tlPlay" title="Play">▶</button>
+        <button id="tlNext" title="Forward 1 frame">▷</button><button id="tlLast" title="End">⏭</button>
+      </span>
+      <span class="space"></span>
+      <button id="tlKey">◆ Key</button>
       <select id="tlEase"><option>linear</option><option selected>easeInOut</option><option>bounce</option></select>
-      <button id="tlClear">Clear keys</button>
-      <label>Len <input id="tlLen" type="number" min="1" max="120" value="120"></label>
+      <button id="tlClear">Clear</button>
       <output id="tlFrame">0</output>
+      <label>End <input id="tlLen" type="number" min="1" max="120" value="120"></label>
     </div>
-    <input id="tlScrub" type="range" min="0" max="120" value="0">
+    <div class="ruler"><span>Keyframes</span><input id="tlScrub" type="range" min="0" max="120" value="0"></div>
     <div id="tlTracks"></div>
   </section>
 

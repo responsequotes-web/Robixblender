@@ -20,10 +20,15 @@ export class UI {
     this.bindTop();
     this.bindSticks();
     this.bindTimeline();
+    this.bindMenus();
+    this.autoKey = false;
+    // Registered after Studio's own listener, so scaled parts are already baked.
+    studio.gizmo.addEventListener('dragging-changed', (e) => { if (!e.value) this.autoKeyNow(); });
 
     studio.addEventListener('change', () => { this.dirtyTree = this.dirtyProps = this.dirtyTracks = true; });
     studio.addEventListener('select', () => { this.dirtyTree = this.dirtyProps = true; });
     timeline.addEventListener('change', () => this.syncTimeline());
+    studio.addEventListener('select', () => { this.dirtyTracks = true; $('#selLabel').textContent = studio.selected?.name || ''; });
     mcp.addEventListener('status', () => this.syncMcp());
     mcp.addEventListener('tool', (e) => this.pulse(e.detail));
     mcp.addEventListener('stopplay', () => this.stopPlay());
@@ -32,13 +37,109 @@ export class UI {
   }
 
   update() {
-    if (this.dirtyTree && !$('#explorer').classList.contains('hidden')) { this.renderTree(); this.dirtyTree = false; }
-    if (this.dirtyProps && !$('#props').classList.contains('hidden')) { this.renderProps(); this.dirtyProps = false; }
-    if (this.dirtyTracks && !$('#timeline').classList.contains('closed')) { this.renderTracks(); this.dirtyTracks = false; }
-    const e = new THREE.Matrix4().makeRotationFromQuaternion(this.studio.camera.quaternion.clone().invert()).elements;
-    // CSS has Y pointing down, so flip the Y row and column.
-    const css = `matrix3d(${e[0]},${-e[1]},${e[2]},0,${-e[4]},${e[5]},${-e[6]},0,${e[8]},${-e[9]},${e[10]},0,0,0,0,1)`;
-    if (css !== this.cubeCss) $('#cubeBody').style.transform = this.cubeCss = css;
+    if (!document.body.classList.contains('nosidebar')) {
+      if (this.dirtyTree) { this.renderTree(); this.dirtyTree = false; }
+      // Don't rebuild the fields while one is being typed in.
+      if (this.dirtyProps && !$('#propBody').contains(document.activeElement)) { this.renderProps(); this.dirtyProps = false; }
+    }
+    if (this.dirtyTracks && !document.body.classList.contains('tlclosed')) { this.renderTracks(); this.dirtyTracks = false; }
+    this.updateAxes();
+  }
+
+  /** Point the X/Y/Z navigation gizmo the way the camera sees the world. */
+  updateAxes() {
+    const q = this.studio.camera.quaternion;
+    const key = `${q.x.toFixed(3)},${q.y.toFixed(3)},${q.z.toFixed(3)},${q.w.toFixed(3)}`;
+    if (key === this.axesKey) return;
+    this.axesKey = key;
+    const inverse = q.clone().invert();
+    const dirs = { right: [1, 0, 0], left: [-1, 0, 0], top: [0, 1, 0], bottom: [0, -1, 0], back: [0, 0, 1], front: [0, 0, -1] };
+    for (const b of document.querySelectorAll('#axes button')) {
+      const v = new THREE.Vector3(...dirs[b.dataset.face]).applyQuaternion(inverse);
+      b.style.transform = `translate(${v.x * 22}px, ${-v.y * 22}px)`;
+      b.style.zIndex = Math.round(v.z * 10) + 10;
+    }
+  }
+
+  autoKeyNow() {
+    const node = this.studio.selected;
+    if (!this.autoKey || !node || this.studio.playing) return;
+    try {
+      this.timeline.addKey(node, Math.round(this.timeline.frame), this.timeline.currentValues(node), $('#tlEase').value);
+      this.dirtyTracks = true;
+    } catch (e) { this.toast(e.message); }
+  }
+
+  bindMenus() {
+    const menu = $('#menu');
+    const { studio, timeline } = this;
+    const close = () => {
+      menu.classList.add('hidden');
+      document.querySelectorAll('[data-menu]').forEach((b) => b.classList.remove('open'));
+    };
+    const withSelected = (fn) => () => {
+      if (!studio.selected) return this.toast('Select an object first');
+      try { fn(studio.selected); } catch (e) { this.toast(e.message); }
+    };
+    const act = (name) => () => this.actions[name].call(this, $('#playBtn'));
+    const add = (type) => () => this.addObject(type);
+    const menus = {
+      File: () => [
+        ['New / Project hub', act('hub')], ['Import 3D model…', act('import')],
+        ['Export / Publish…', act('publish')], ['Connect AI (MCP)…', act('mcp')],
+      ],
+      Edit: () => [
+        ['Duplicate', withSelected((n) => studio.duplicate(n))],
+        ['Delete', withSelected((n) => studio.remove(n))],
+        [`Snap: ${studio.snap || 'off'}`, () => {
+          const steps = [1, 0.5, 0.2, 0];
+          studio.setSnap(steps[(steps.indexOf(studio.snap) + 1) % steps.length]);
+          this.toast(`Snap ${studio.snap || 'off'}`);
+        }],
+      ],
+      Add: () => [...PART_TYPES, 'R15Rig', 'Model'].map((t) => [t === 'R15Rig' ? 'R15 Dummy' : t, add(t)]),
+      Object: () => [
+        ['Focus selected', withSelected((n) => studio.focus(n))],
+        ['Insert keyframe', () => $('#tlKey').click()],
+        ['Clear keyframes', () => $('#tlClear').click()],
+        ['Front view', () => studio.viewFrom('front')], ['Right view', () => studio.viewFrom('right')],
+        ['Top view', () => studio.viewFrom('top')], ['Reset camera', () => studio.resetCamera()],
+      ],
+      Render: () => [
+        ['Wireframe', () => this.setShading('wire')], ['Solid', () => this.setShading('solid')],
+        ['Rendered', () => this.setShading('rendered')],
+        [timeline.playing ? 'Pause animation' : 'Play animation', () => (timeline.playing ? timeline.pause() : timeline.play())],
+        ['Playtest', act('play')],
+      ],
+    };
+    document.addEventListener('click', (e) => {
+      const opener = e.target.closest('[data-menu]');
+      const wasOpen = opener?.classList.contains('open');
+      close();
+      if (!opener || wasOpen) return;
+      opener.classList.add('open');
+      menu.replaceChildren(...menus[opener.dataset.menu]().map(([label, run]) => button(label, run)));
+      menu.classList.remove('hidden');
+      menu.style.left = `${Math.max(0, Math.min(opener.getBoundingClientRect().left, window.innerWidth - menu.offsetWidth))}px`;
+    });
+    // Taps on the 3D view don't produce a button click, so close from here too.
+    $('#view').addEventListener('pointerdown', close);
+  }
+
+  setShading(mode) {
+    this.studio.setShading(mode);
+    document.querySelectorAll('#shading button').forEach((b) => b.classList.toggle('on', b.dataset.shade === mode));
+  }
+
+  addObject(type) {
+    const { studio } = this;
+    const t = studio.orbit.target;
+    const snap = (v) => (studio.snap ? Math.round(v / studio.snap) * studio.snap : v);
+    const node = studio.create({ type });
+    const w = studio.worldTransform(node).position;
+    studio.setTransform(node, [snap(t.x), w.y, snap(t.z)]);
+    studio.select(node);
+    studio.changed();
   }
 
   toast(text) {
@@ -66,7 +167,8 @@ export class UI {
     document.addEventListener('click', (e) => {
       const b = e.target.closest('button');
       if (!b) return;
-      const { act, tool, face } = b.dataset;
+      const { act, tool, face, shade } = b.dataset;
+      if (shade) this.setShading(shade);
       const start = b.dataset.new;
       if (tool) {
         document.querySelectorAll('#tools button').forEach((x) => x.classList.toggle('on', x === b));
@@ -81,25 +183,10 @@ export class UI {
 
   actions = {
     hub() { this.stopPlay(); $('#hub').classList.remove('hidden'); },
-    snap(b) {
-      const steps = [1, 0.5, 0.2, 0];
-      const next = steps[(steps.indexOf(this.studio.snap) + 1) % steps.length];
-      this.studio.setSnap(next);
-      b.textContent = `Snap ${next || 'off'}`;
-    },
     add() {
-      const spawn = (type) => {
-        const t = this.studio.orbit.target;
-        const snap = (v) => (this.studio.snap ? Math.round(v / this.studio.snap) * this.studio.snap : v);
-        const node = this.studio.create({ type });
-        const w = this.studio.worldTransform(node).position;
-        this.studio.setTransform(node, [snap(t.x), w.y, snap(t.z)]);
-        this.studio.select(node);
-        this.studio.changed();
-        this.closeModal();
-      };
+      const types = [...PART_TYPES, 'R15Rig', 'Model'];
       this.modal(el('h2', { textContent: 'Add' }), el('div', { className: 'grid' },
-        ...[...PART_TYPES, 'R15Rig', 'Model'].map((t) => button(t === 'R15Rig' ? 'R15 Dummy' : t, () => spawn(t)))));
+        ...types.map((t) => button(t === 'R15Rig' ? 'R15 Dummy' : t, () => { this.addObject(t); this.closeModal(); }))));
     },
     import() {
       const input = $('#file');
@@ -111,15 +198,14 @@ export class UI {
       const on = !this.studio.playing;
       this.studio.setPlaying(on);
       b.textContent = on ? '■ Stop' : '▶ Play';
-      $('#jump').classList.toggle('hidden', !on);
+      document.body.classList.toggle('playing', on);
+      for (const id of ['#jump', '#stickL', '#stickR']) $(id).classList.toggle('hidden', !on);
+      this.studio.applyShading();
       if (on) {
-        $('#explorer').classList.add('hidden');
-        $('#props').classList.add('hidden');
         if (this.timeline.tracks.size) this.timeline.play();
       } else this.timeline.stop();
     },
-    explorer() { $('#explorer').classList.toggle('hidden'); this.dirtyTree = true; },
-    props() { $('#props').classList.toggle('hidden'); this.dirtyProps = true; },
+    sidebar() { document.body.classList.toggle('nosidebar'); this.dirtyTree = this.dirtyProps = true; },
     mcp() { this.openMcp(); },
     publish() { this.openPublish(); },
   };
@@ -171,7 +257,7 @@ export class UI {
       for (const n of studio.nodes.values()) {
         if (n.parent !== parent || n === studio.avatar) continue;
         const icon = { Model: '📁', Mesh: '🔷', Spawn: '⭐', Sphere: '●', Cylinder: '⬭', Wedge: '◢' }[n.type] || '■';
-        const row = button(`${icon} ${n.name}`, () => { studio.select(n); $('#props').classList.remove('hidden'); this.dirtyProps = true; },
+        const row = button(`${icon} ${n.name}`, () => studio.select(n),
           `row${studio.selected === n ? ' on' : ''}`);
         row.style.paddingLeft = `${8 + depth * 12}px`;
         rows.push(row);
@@ -189,22 +275,35 @@ export class UI {
     if (!node) return body.replaceChildren(el('p', { textContent: 'Tap an object to select it' }));
     const info = studio.info(node);
     const apply = (patch) => {
-      try { studio.modify(node, patch); } catch (e) { this.toast(e.message); this.dirtyProps = true; }
+      try {
+        studio.modify(node, patch);
+        this.autoKeyNow();
+      } catch (e) { this.toast(e.message); }
+      document.activeElement?.blur();
+      this.dirtyProps = true;
     };
     const triple = (label, key) => {
       const inputs = info[key].map((v) => el('input', { type: 'number', value: v, step: 'any' }));
       inputs.forEach((i) => (i.onchange = () => apply({ [key]: inputs.map((x) => Number(x.value)) })));
-      return field(label, el('div', { className: 'triple' }, ...inputs));
+      return el('div', {}, el('h4', { textContent: label }),
+        ...inputs.map((input, i) => el('div', { className: 'axis' }, el('span', { textContent: 'XYZ'[i] }), input)));
     };
     const name = el('input', { type: 'text', value: node.name, onchange: () => apply({ name: name.value }) });
-    const items = [field('Name', name), triple('Position', 'position'), triple('Rotation', 'rotation')];
+    const items = [field('Name', name), triple('Location', 'position'), triple('Rotation', 'rotation')];
 
     if (node.size) {
+      const swatch = (c) => {
+        const b = button('', () => apply({ color: c }), node.color === c ? 'on' : '');
+        b.style.background = c;
+        return b;
+      };
       const color = el('input', { type: 'color', value: node.color, onchange: () => apply({ color: color.value }) });
       const material = el('select', { onchange: () => apply({ material: material.value }) },
         ...Object.keys(MATERIALS).map((m) => el('option', { textContent: m, selected: m === node.material })));
       const alpha = el('input', { type: 'range', min: 0, max: 1, step: 0.05, value: node.transparency, onchange: () => apply({ transparency: Number(alpha.value) }) });
-      items.push(triple('Size', 'size'), field('Color', color), field('Material', material), field('Transparency', alpha));
+      items.push(triple('Size', 'size'), el('h4', { textContent: 'Material' }),
+        el('div', { className: 'swatches' }, ...['#a3a2a5', '#3b82f6', '#e5534b', '#f5c542', '#34c38f', '#a06be0'].map(swatch), color),
+        field('Surface', material), field('Transparency', alpha));
       for (const key of ['anchored', 'canCollide']) {
         const box = el('input', { type: 'checkbox', checked: node[key], onchange: () => apply({ [key]: box.checked }) });
         items.push(el('label', { className: 'field' }, box, ` ${key}`));
@@ -213,10 +312,6 @@ export class UI {
     if (node.type === 'Mesh') {
       items.push(el('p', { textContent: `${node.triangles.toLocaleString()} triangles. Exports to Roblox as a placeholder box.` }));
     }
-    items.push(el('div', { className: 'actions' },
-      button('Focus', () => studio.focus(node)),
-      button('Duplicate', () => { try { studio.duplicate(node); } catch (e) { this.toast(e.message); } }),
-      button('Delete', () => studio.remove(node), 'red')));
     body.replaceChildren(...items);
   }
 
@@ -251,16 +346,16 @@ export class UI {
 
   bindTimeline() {
     const { timeline, studio } = this;
-    // Side panels end where the timeline begins, whatever its height.
-    new ResizeObserver(() => document.documentElement.style.setProperty('--tl', `${$('#timeline').offsetHeight}px`)).observe($('#timeline'));
     $('#tlToggle').onclick = () => {
-      const closed = $('#timeline').classList.toggle('closed');
+      const closed = document.body.classList.toggle('tlclosed');
       $('#tlToggle').textContent = closed ? '▲ Timeline' : '▼ Timeline';
-      // Keep the thumbsticks clear of the open timeline.
-      $('#stickL').classList.toggle('hidden', !closed && !studio.playing);
-      $('#stickR').classList.toggle('hidden', !closed && !studio.playing);
       this.dirtyTracks = true;
     };
+    $('#tlAuto').onclick = () => { this.autoKey = !this.autoKey; $('#tlAuto').classList.toggle('on', this.autoKey); };
+    const jumpTo = (f) => { timeline.pause(); timeline.seek(f); this.dirtyProps = true; };
+    $('#tlPrev').onclick = () => jumpTo(Math.round(timeline.frame) - 1);
+    $('#tlNext').onclick = () => jumpTo(Math.round(timeline.frame) + 1);
+    $('#tlLast').onclick = () => jumpTo(timeline.length);
     $('#tlPlay').onclick = () => (timeline.playing ? timeline.pause() : timeline.play());
     $('#tlStop').onclick = () => timeline.stop();
     $('#tlLoop').onclick = () => { timeline.loop = !timeline.loop; this.syncTimeline(); };
@@ -294,15 +389,25 @@ export class UI {
   }
 
   renderTracks() {
-    const rows = [...this.timeline.tracks.keys()].map((id) => {
-      const node = this.studio.nodes.get(id);
-      const lane = el('div', { className: 'lane' }, ...this.timeline.frames(id).map((f) => {
-        const dot = el('b');
-        dot.style.left = `${(f / this.timeline.length) * 100}%`;
+    const { timeline, studio } = this;
+    const row = (label, frames, node, sub) => {
+      const lane = el('div', { className: 'lane' }, ...frames.map((f) => {
+        const dot = el('b', { onclick: () => { timeline.pause(); timeline.seek(f); } });
+        dot.style.left = `${(f / timeline.length) * 100}%`;
         return dot;
       }));
-      return el('div', { className: 'track', onclick: () => this.studio.select(node) }, el('span', { textContent: node.name }), lane);
-    });
+      return el('div', { className: `track${sub ? ' sub' : ''}`, onclick: () => node && studio.select(node) }, el('span', { textContent: label }), lane);
+    };
+    const names = { position: 'Location', rotation: 'Rotation', scale: 'Scale', color: 'Color' };
+    const rows = [];
+    for (const [id, track] of timeline.tracks) {
+      const node = studio.nodes.get(id);
+      rows.push(row(node.name, timeline.frames(id), node));
+      if (node !== studio.selected) continue;
+      for (const [prop, label] of Object.entries(names)) {
+        if (track[prop]) rows.push(row(label, track[prop].map((k) => k.frame), node, true));
+      }
+    }
     $('#tlTracks').replaceChildren(...rows);
   }
 

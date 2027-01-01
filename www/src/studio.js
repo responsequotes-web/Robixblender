@@ -86,12 +86,27 @@ export class Studio extends EventTarget {
   constructor(renderer, canvas) {
     super();
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color('#1b1e26');
+    this.renderer = renderer;
+    this.shading = 'solid';
+    this.scene.background = new THREE.Color('#393939');
     this.camera = new THREE.PerspectiveCamera(60, 1, 0.1, 4000);
     this.scene.add(new THREE.HemisphereLight('#ffffff', '#33363f', 1.6));
     const sun = new THREE.DirectionalLight('#ffffff', 1.4);
     sun.position.set(40, 80, 30);
     this.scene.add(sun);
+    this.sun = sun;
+    Object.assign(sun.shadow.camera, { left: -60, right: 60, top: 60, bottom: -60, far: 250 });
+    sun.shadow.mapSize.set(1024, 1024);
+    renderer.shadowMap.enabled = true;
+
+    // Blender-style floor grid with red X and blue Z axis lines.
+    this.grid = new THREE.GridHelper(256, 128, '#505050', '#4a4a4a');
+    this.grid.position.y = 0.01;
+    for (const [color, end] of [['#a4434f', [128, 0, 0]], ['#3f6ea8', [0, 0, 128]]]) {
+      const points = [new THREE.Vector3(...end).negate(), new THREE.Vector3(...end)];
+      this.grid.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(points), new THREE.LineBasicMaterial({ color })));
+    }
+    this.scene.add(this.grid);
 
     this.world = new THREE.Group();
     this.scene.add(this.world);
@@ -117,13 +132,36 @@ export class Studio extends EventTarget {
     });
     this.setSnap(1);
 
-    this.outline = new THREE.BoxHelper(this.world, '#38bdf8');
+    this.outline = new THREE.BoxHelper(this.world, '#ffa028');
     this.outline.visible = false;
     this.scene.add(this.outline);
 
     this.raycaster = new THREE.Raycaster();
     this.raycaster.firstHitOnly = true;
     this.bindTap(canvas);
+    this.addEventListener('change', () => this.applyShading());
+    this.applyShading();
+  }
+
+  setShading(mode) {
+    this.shading = mode;
+    this.applyShading();
+  }
+
+  applyShading() {
+    const rendered = this.shading === 'rendered';
+    const floor = rendered || this.playing;
+    this.scene.background.set(rendered ? '#3d4a6b' : '#393939');
+    this.grid.visible = !floor;
+    // The baseplate is still exported; the grid stands in for it while modelling.
+    for (const m of this.baseplate.material) m.visible = floor;
+    this.baseplate.receiveShadow = rendered;
+    this.sun.castShadow = rendered;
+    this.world.traverse((o) => {
+      if (!o.isMesh) return;
+      o.castShadow = o.receiveShadow = rendered;
+      for (const m of [o.material].flat()) m.wireframe = this.shading === 'wire';
+    });
   }
 
   changed() { this.dispatchEvent(new Event('change')); }
