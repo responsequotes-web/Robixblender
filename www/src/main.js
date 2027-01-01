@@ -41,3 +41,6 @@ const ai = new AiCursor(studio);
 mcp.addEventListener('ai', ({ detail: d }) => ai.show(d.tool ? `${d.who}: ${d.tool.replaceAll('_', ' ')}` : `${d.who} is here`, d.node));
 mcp.addEventListener('status', () => { if (mcp.status !== 'Connected') ai.hide(); });
 window.robix = { ai, studio, timeline, mcp, ui, editMode };
+
+// Connect on launch so the copied link works without opening any menu.
+try { mcp.connect(mcp.base, mcp.session); } catch { /* bad saved values: fix them in Connect AI */ }

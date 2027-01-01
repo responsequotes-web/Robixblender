@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { loadModel } from './meshLoader.js';
 import { PART_TYPES, MATERIALS } from './studio.js';
 import { serialize, publishPlace, exportRbxlx } from './publish.js';
-import { newSessionId } from './mcpClient.js';
+import { DEFAULT_WORKER, newSessionId } from './mcpClient.js';
 import { MESH_PRIMITIVES } from './meshOps.js';
 
 const $ = (s) => document.querySelector(s);
@@ -497,55 +497,46 @@ export class UI {
 
   openMcp() {
     const { mcp } = this;
-    const text = (props) => el('input', { type: 'text', autocapitalize: 'off', autocomplete: 'off', spellcheck: false, ...props });
-    const worker = text({ placeholder: 'https://robixblender-mcp.<you>.workers.dev', value: mcp.base });
-    const session = text({ value: mcp.session });
+    const text = (value) => el('input', { type: 'text', value, autocapitalize: 'off', autocomplete: 'off', spellcheck: false });
+    const worker = text(mcp.base);
+    const session = text(mcp.session);
     const status = el('p');
     const link = el('code');
-    const apply = () => {
-      try {
-        mcp.configure(worker.value, session.value);
-      } catch (e) {
-        this.toast(e.message);
-        return false;
-      }
+    const connect = (base = mcp.base, id = mcp.session) => {
+      try { mcp.connect(base, id); } catch (e) { this.toast(e.message); return false; }
       worker.value = mcp.base;
       session.value = mcp.session;
       this.mcpView?.();
       return true;
     };
-    // Update the link while typing, without reconnecting on every letter.
-    worker.oninput = session.oninput = () => {
-      const base = worker.value.trim().replace(/\/+$/, '');
-      link.textContent = base ? `${/^https?:\/\//.test(base) ? '' : 'https://'}${base}/mcp?session=${session.value.trim()}` : 'Enter your Worker URL';
-    };
-    worker.onchange = session.onchange = apply;
+    worker.onchange = session.onchange = () => connect(worker.value || DEFAULT_WORKER, session.value);
     let copiedTimer;
-    const copy = button('Copy MCP URL', async () => {
-      if (!apply()) return;
-      if (!mcp.url) return this.toast('Enter your Worker URL first');
+    const copy = button('Copy MCP link', async () => {
       if (!(await copyText(mcp.url))) return this.toast('Long-press the link to copy it');
       copy.textContent = 'Copied!';
       clearTimeout(copiedTimer);
-      copiedTimer = setTimeout(() => (copy.textContent = 'Copy MCP URL'), 2000);
+      copiedTimer = setTimeout(() => (copy.textContent = 'Copy MCP link'), 2000);
     }, 'green copy');
     this.modal(
-      el('h2', { textContent: 'Connect AI (MCP)' }),
-      el('p', { textContent: 'Connect here, then add the link below to Claude, ChatGPT or another MCP client. Anyone with the link can edit your scene.' }),
-      field('Cloudflare Worker URL', worker),
-      field('Session ID', el('div', { className: 'inline' }, session,
-        button('New', () => { session.value = newSessionId(); apply(); }))),
-      status, field('MCP URL (keep it private)', el('div', { className: 'inline' }, link, copy)),
-      el('div', { className: 'actions' },
-        button('Connect', () => { try { mcp.connect(worker.value, session.value); apply(); } catch (e) { this.toast(e.message); } }, 'blue'),
-        button('Disconnect', () => mcp.disconnect())),
+      el('h2', { textContent: 'Connect Claude' }),
+      status,
+      el('div', { className: 'inline' }, link, copy),
+      el('p', { textContent: '1. Copy the link.  2. In Claude: Settings → Connectors → Add custom connector.  3. Paste, then ask Claude to build.' }),
+      el('p', { textContent: 'Keep the link private. Anyone who has it can edit your scene.' }),
+      el('div', { className: 'actions' }, button('New link', () => connect(mcp.base, newSessionId()))),
+      el('details', {},
+        el('summary', { textContent: 'Advanced' }),
+        field('Cloudflare Worker URL', worker),
+        field('Session ID', session),
+        el('div', { className: 'actions' }, button('Disconnect', () => mcp.disconnect()))),
     );
     this.mcpView = () => {
       const s = mcp.status;
       status.textContent = s;
       status.className = `dot${s === 'Connected' ? ' ok' : s === 'Connecting...' ? ' wait' : ''}`;
-      link.textContent = mcp.url || 'Enter your Worker URL';
+      link.textContent = mcp.url;
     };
+    if (mcp.status === 'Disconnected') connect();
     this.mcpView();
   }
 
