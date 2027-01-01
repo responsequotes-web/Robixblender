@@ -14,22 +14,24 @@ The app needs internet: Three.js loads from a CDN.
 From a phone or any browser:
 1. Sign up at dash.cloudflare.com (free).
 2. **Workers & Pages → Create → Import a repository** and pick this repository.
-3. Keep the name `robixblender-mcp` and the deploy command `npx wrangler deploy`, then deploy.
+3. Keep the name `robixblender-mcp`, set the **root directory** to `mcp-server`, and deploy with `npx wrangler deploy`.
 4. Copy the address, like `https://robixblender-mcp.<you>.workers.dev`.
 
-From a computer: `npx wrangler deploy` in the repository folder.
+From a computer: `cd mcp-server && npx wrangler deploy`.
 
-## 3. Connect Claude
-1. In the app tap **AI / MCP**, paste the Worker address, tap **Connect**, then **Copy MCP URL**.
-2. In Claude: **Settings → Connectors → Add custom connector**, paste the URL, no authentication.
-3. In a new chat, enable the connector and ask: *"Read my scene, build a small house and animate the door."*
+If you deployed the older version of this Worker, delete it in Cloudflare first (or change its root directory only after deleting), because the Durable Object class was renamed.
+
+## 3. Connect an AI
+1. In the app tap **Connect AI (MCP)**, paste the Worker address, tap **Connect**, then **Copy MCP link** (`https://<worker>/mcp?session=<id>`).
+2. Add that link as a custom connector / MCP server with no authentication. In Claude: **Settings → Connectors → Add custom connector**. ChatGPT needs developer mode for custom MCP apps.
+3. Ask: *"Read my scene, build a small house and animate the door."*
 
 Good to know:
-- Anyone who has the `/mcp/<id>` URL can edit your open scene. Treat it like a password.
-- Nothing is saved, including this URL. Keep a copy; next time paste the whole URL into the Worker field to reuse the same Claude connector.
-- Android may freeze a background app. If Claude gets a timeout, use split screen, or run Claude on another device.
+- Anyone who has the link can edit your open scene. Treat it like a password.
+- The Worker URL and Session ID are remembered on the device; the scene is not saved.
+- Android may freeze a background app. If the AI gets a timeout, use split screen, or run the AI on another device.
 
-Tools: `see_3d_view`, `read_scene`, `build_model`, `modify_object`, `delete_object`, `animate_object`, `control_timeline`, `get_rbxlx_code`.
+Tools: `get_scene_hierarchy`, `get_view`, `add_primitive`, `build_model`, `transform_object`, `set_material`, `rename_object`, `parent_object`, `duplicate_object`, `delete_object`, `select_object`, `set_camera`, `set_keyframe`, `animate_object`, `delete_keyframes`, `set_timeline`, `play_animation`, `pause_animation`, `stop_animation`, `get_rbxlx_code`.
 
 ## 4. Publish to Roblox
 1. Creator Dashboard → **API keys** → create a key with **universe-places → Write** for your experience (to publish live, also add the publish operation if it is listed).

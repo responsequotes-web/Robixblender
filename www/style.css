@@ -52,6 +52,7 @@ input[type=text], input[type=password], input[type=number], textarea { user-sele
 .grid { display:grid; grid-template-columns:repeat(3,1fr); gap:8px; }
 .actions { display:flex; flex-wrap:wrap; gap:6px; margin-top:8px; }
 .inline { display:flex; gap:6px; }
+.inline input { min-width:0; }
 code { display:block; word-break:break-all; background:#0b0d12; padding:8px; border-radius:6px; user-select:text; }
 .dot::before { content:'● '; color:var(--red); } .dot.wait::before { color:#facc15; } .dot.ok::before { color:var(--green); }
 #toast { position:fixed; top:52px; left:50%; transform:translateX(-50%); background:#232838; border:1px solid var(--line); border-radius:8px; padding:8px 14px; z-index:20; max-width:90vw; }

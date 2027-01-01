@@ -1,31 +1,48 @@
 import { serialize } from './publish.js';
 
-const newSessionId = () => [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, '0')).join('');
+const STORE = 'robix-mcp';
+const SESSION_RE = /^[A-Za-z0-9_-]{16,64}$/;
+const load = () => { try { return JSON.parse(localStorage.getItem(STORE)) || {}; } catch { return {}; } };
+
+export const newSessionId = () => [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, '0')).join('');
 
 export class McpClient extends EventTarget {
   constructor(studio, timeline) {
     super();
     this.studio = studio;
     this.timeline = timeline;
-    this.base = '';
-    this.session = newSessionId();
+    const saved = load();
+    this.base = saved.base || '';
+    this.session = saved.session || newSessionId();
     this.status = 'Disconnected';
     this.socket = null;
     this.wanted = false;
     document.addEventListener('visibilitychange', () => {
       if (!document.hidden && this.wanted && this.socket?.readyState > 1) this.open();
     });
+    window.addEventListener('online', () => { if (this.wanted) this.open(); });
   }
 
-  get url() { return this.base ? `${this.base}/mcp/${this.session}` : ''; }
+  get url() { return this.base ? `${this.base}/mcp?session=${this.session}` : ''; }
 
-  /** Accepts a base URL, or a full .../mcp/<id> URL to reuse an old session. */
-  setBase(input) {
-    let text = input.trim().replace(/\/+$/, '');
-    const m = text.match(/^(.*)\/mcp\/([A-Za-z0-9_-]{16,64})$/);
-    if (m) [, text, this.session] = m;
-    if (text && !/^https?:\/\//.test(text)) text = `https://${text}`;
-    this.base = text;
+  /** Set the Worker URL and Session ID. A pasted full MCP link fills in both. */
+  configure(input, session = this.session) {
+    let base = input.trim();
+    const link = base.match(/^(.*?)\/(?:mcp|ws)(?:\?session=|\/)([A-Za-z0-9_-]+)\/?$/);
+    if (link) [, base, session] = link;
+    base = base.replace(/\/+$/, '');
+    if (base && !/^https?:\/\//.test(base)) base = `https://${base}`;
+    session = session.trim();
+    if (!SESSION_RE.test(session)) throw new Error('Session ID needs 16-64 letters, numbers, - or _');
+    const changed = base !== this.base || session !== this.session;
+    this.base = base;
+    this.session = session;
+    try { localStorage.setItem(STORE, JSON.stringify({ base, session })); } catch { /* not kept */ }
+    // Never leave a socket open on a session the screen no longer shows.
+    if (changed && this.wanted) {
+      if (base) this.open();
+      else this.disconnect();
+    }
   }
 
   setStatus(status) {
@@ -33,8 +50,8 @@ export class McpClient extends EventTarget {
     this.dispatchEvent(new Event('status'));
   }
 
-  connect(base) {
-    this.setBase(base);
+  connect(base, session) {
+    this.configure(base, session);
     if (!this.base) throw new Error('Enter your Worker URL first');
     this.wanted = true;
     this.retry = 1000;
@@ -48,7 +65,7 @@ export class McpClient extends EventTarget {
     this.setStatus('Connecting...');
     let socket;
     try {
-      socket = new WebSocket(`${this.base.replace(/^http/, 'ws')}/ws/${this.session}`);
+      socket = new WebSocket(`${this.base.replace(/^http/, 'ws')}/ws?session=${this.session}`);
     } catch {
       this.wanted = false;
       this.setStatus('Disconnected');
@@ -58,7 +75,7 @@ export class McpClient extends EventTarget {
     socket.onopen = () => {
       if (socket !== this.socket) return;
       this.retry = 1000;
-      this.setStatus('Connected to Claude');
+      this.setStatus('Connected');
       this.pingTimer = setInterval(() => socket.readyState === 1 && socket.send('{"type":"ping"}'), 25000);
     };
     socket.onmessage = (e) => this.onMessage(socket, e.data);
@@ -83,14 +100,6 @@ export class McpClient extends EventTarget {
     this.setStatus('Disconnected');
   }
 
-  newSession() {
-    const reconnect = this.wanted;
-    this.disconnect();
-    this.session = newSessionId();
-    if (reconnect) this.connect(this.base);
-    else this.setStatus('Disconnected');
-  }
-
   onMessage(socket, raw) {
     let msg;
     try { msg = JSON.parse(raw); } catch { return; }
@@ -108,52 +117,107 @@ export class McpClient extends EventTarget {
   /** Every tool is synchronous so it still answers while the app is hidden. */
   run(name, args) {
     const { studio, timeline } = this;
-    if (studio.playing) studio.setPlaying(false);
-    const roots = () => [...studio.nodes.values()].filter((n) => !n.parent);
+    if (studio.playing) this.dispatchEvent(new Event('stopplay'));
+    const all = () => [...studio.nodes.values()];
+    const roots = () => all().filter((n) => !n.parent);
     const tree = (node) => {
-      const children = [...studio.nodes.values()].filter((n) => n.parent === node).map(tree);
+      const children = all().filter((n) => n.parent === node).map(tree);
       return { ...studio.info(node), tracks: timeline.describe(node), children: children.length ? children : undefined };
+    };
+    const state = () => ({ frame: Math.round(timeline.frame), length: timeline.length, playing: timeline.playing, loop: timeline.loop });
+    const info = (node) => timeline.atRest(() => studio.info(node));
+    const edit = (node, patch) => {
+      timeline.atRest(() => {
+        studio.modify(node, patch);
+        timeline.rebase(node, patch);
+      });
+      timeline.apply();
+      return info(node);
+    };
+    const pick = (...keys) => Object.fromEntries(keys.filter((k) => args[k] !== undefined).map((k) => [k, args[k]]));
+    const isVec = (v) => Array.isArray(v) && v.length === 3 && v.every(Number.isFinite);
+    const animate = (node, keys, replace) => {
+      if (!Array.isArray(keys)) throw new Error('keyframes must be an array');
+      if (replace) timeline.clear(node);
+      for (const k of keys) timeline.addKey(node, k.frame, k, k.easing);
+      timeline.seek(timeline.frame);
+      studio.changed();
+      return { animated: studio.path(node), frames: timeline.frames(node.id) };
+    };
+    const build = (specs, model) => {
+      if (!Array.isArray(specs) || specs.length > 500) throw new Error('parts must be an array of up to 500');
+      const before = new Set(studio.nodes.keys());
+      try {
+        return timeline.atRest(() => {
+          const group = model ? studio.createModel(model) : null;
+          const made = specs.map((p) => studio.create(p, p.parent ? studio.find(p.parent) : group));
+          if (group) this.centrePivot(group);
+          studio.changed();
+          return { model: group?.id, created: made.map((n) => ({ id: n.id, path: studio.path(n) })) };
+        });
+      } catch (e) {
+        // All or nothing: drop anything built before the bad part.
+        for (const [id, node] of [...studio.nodes]) if (!before.has(id) && studio.nodes.has(id)) studio.remove(node);
+        throw e;
+      }
     };
 
     switch (name) {
-      case 'see_3d_view': {
-        const all = [...studio.nodes.values()];
+      case 'get_scene_hierarchy':
+        return timeline.atRest(() => ({ units: 'studs', baseplate: studio.baseplate.visible, workspace: roots().map(tree) }));
+      case 'get_view': {
         const counts = {};
-        for (const n of all) counts[n.type] = (counts[n.type] || 0) + 1;
+        for (const n of all()) counts[n.type] = (counts[n.type] || 0) + 1;
         return {
           camera: { position: studio.camera.position.toArray(), target: studio.orbit.target.toArray() },
-          frame: Math.round(timeline.frame), length: timeline.length, playing: timeline.playing,
+          ...state(),
           selected: studio.selected?.name || null,
           workspace: { counts, top: roots().slice(0, 100).map((n) => ({ id: n.id, name: n.name, type: n.type })) },
         };
       }
-      case 'read_scene':
-        return timeline.atRest(() => ({ units: 'studs', baseplate: studio.baseplate.visible, workspace: roots().map(tree) }));
-      case 'build_model': {
-        if (!Array.isArray(args.parts) || args.parts.length > 500) throw new Error('parts must be an array of up to 500');
-        const before = new Set(studio.nodes.keys());
-        try {
-          return timeline.atRest(() => {
-            const group = args.model ? studio.createModel(args.model) : null;
-            const made = args.parts.map((p) => studio.create(p, p.parent ? studio.find(p.parent) : group));
-            if (group) this.centrePivot(group);
-            studio.changed();
-            return { model: group?.id, created: made.map((n) => ({ id: n.id, path: studio.path(n) })) };
-          });
-        } catch (e) {
-          // All or nothing: drop anything built before the bad part.
-          for (const [id, node] of [...studio.nodes]) if (!before.has(id) && studio.nodes.has(id)) studio.remove(node);
-          throw e;
-        }
-      }
-      case 'modify_object': {
+      case 'add_primitive':
+        return build([args]);
+      case 'build_model':
+        return build(args.parts, args.model);
+      case 'transform_object': {
         const node = studio.find(args.target);
-        timeline.atRest(() => {
-          studio.modify(node, args);
-          timeline.rebase(node, args);
-        });
-        timeline.apply();
-        return timeline.atRest(() => studio.info(node));
+        const patch = pick('position', 'rotation', 'size');
+        if (args.scale !== undefined) {
+          if (!isVec(args.scale) || !args.scale.every((v) => v > 0)) throw new Error('scale must be three positive numbers');
+          if (node.size) patch.size = (patch.size || node.size.toArray()).map((v, i) => v * args.scale[i]);
+          else if (node.type !== 'Mesh') throw new Error('Scale the parts inside a Model, not the Model');
+        }
+        const result = edit(node, patch);
+        if (args.scale !== undefined && node.type === 'Mesh') {
+          timeline.atRest(() => {
+            node.obj.scale.multiply({ x: args.scale[0], y: args.scale[1], z: args.scale[2] });
+            const rest = timeline.tracks.get(node.id)?.rest;
+            if (rest?.scale) rest.scale.copy(node.obj.scale);
+          });
+          timeline.apply();
+          studio.changed();
+          return info(node);
+        }
+        return result;
+      }
+      case 'set_material': {
+        const node = studio.find(args.target);
+        if (!node.size) throw new Error('Only parts have materials; pick a part inside it');
+        return edit(node, pick('color', 'material', 'transparency', 'anchored', 'canCollide'));
+      }
+      case 'rename_object': {
+        if (!args.name) throw new Error('name is required');
+        return edit(studio.find(args.target), pick('name'));
+      }
+      case 'parent_object': {
+        const node = studio.find(args.target);
+        timeline.reparent(node, args.parent ? studio.find(args.parent) : null);
+        return { path: studio.path(node), ...info(node) };
+      }
+      case 'duplicate_object': {
+        const node = studio.find(args.target);
+        timeline.atRest(() => studio.duplicate(node));
+        return info(studio.selected);
       }
       case 'delete_object': {
         const node = studio.find(args.target);
@@ -161,25 +225,45 @@ export class McpClient extends EventTarget {
         studio.remove(node);
         return { deleted: path };
       }
-      case 'animate_object': {
+      case 'select_object': {
         const node = studio.find(args.target);
-        if (!Array.isArray(args.keyframes)) throw new Error('keyframes must be an array');
-        if (args.replace) timeline.clear(node);
-        for (const k of args.keyframes) timeline.addKey(node, k.frame, k, k.easing);
-        timeline.seek(timeline.frame);
-        studio.changed();
-        return { animated: studio.path(node), frames: timeline.frames(node.id) };
+        studio.select(node);
+        studio.focus(node);
+        return { selected: studio.path(node) };
       }
-      case 'control_timeline': {
+      case 'set_camera': {
+        for (const v of [args.position, args.target]) if (v !== undefined && !isVec(v)) throw new Error('Expected [x, y, z] numbers');
+        if (args.position) studio.camera.position.fromArray(args.position);
+        if (args.target) studio.orbit.target.fromArray(args.target);
+        studio.orbit.update();
+        return { position: studio.camera.position.toArray(), target: studio.orbit.target.toArray() };
+      }
+      case 'set_keyframe':
+        return animate(studio.find(args.target), [args]);
+      case 'animate_object':
+        return animate(studio.find(args.target), args.keyframes, args.replace);
+      case 'delete_keyframes': {
+        const node = studio.find(args.target);
+        if (args.frame === undefined) timeline.clear(node);
+        else timeline.removeKey(node, args.frame);
+        studio.changed();
+        return { object: studio.path(node), frames: timeline.frames(node.id) };
+      }
+      case 'set_timeline':
+      case 'play_animation':
+      case 'pause_animation':
+      case 'stop_animation':
         if (args.length !== undefined) timeline.setLength(args.length);
         if (args.loop !== undefined) timeline.loop = !!args.loop;
         if (args.frame !== undefined) timeline.seek(args.frame);
-        if (args.action === 'play') timeline.play();
-        if (args.action === 'pause') timeline.pause();
-        if (args.action === 'stop') timeline.stop();
+        if (name === 'play_animation') {
+          if (args.from !== undefined) timeline.seek(args.from);
+          timeline.play();
+        }
+        if (name === 'pause_animation') timeline.pause();
+        if (name === 'stop_animation') timeline.stop();
         timeline.changed();
-        return { frame: Math.round(timeline.frame), length: timeline.length, playing: timeline.playing, loop: timeline.loop };
-      }
+        return state();
       case 'get_rbxlx_code': {
         const xml = serialize(studio, timeline);
         if (xml.length > 150000) throw new Error(`The XML is ${xml.length} characters, too large to return. Export it from the Publish screen.`);

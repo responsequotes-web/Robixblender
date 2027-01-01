@@ -1,15 +1,18 @@
 // RobixBlender MCP server + Roblox Open Cloud proxy (Cloudflare Worker).
-// Claude  --POST /mcp/<session>-->  Worker  --WebSocket-->  RobixBlender app.
+// AI client  --POST /mcp?session=<id>-->  Worker  --WebSocket /ws?session=<id>-->  RobixBlender app.
 // Nothing is stored or logged: the Durable Object only relays messages.
 
-const SUPPORTED = ["2025-11-25", "2025-06-18", "2025-03-26"];
+const SUPPORTED = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 const SESSION_RE = /^[A-Za-z0-9_-]{16,64}$/;
 const MAX_PLACE_BYTES = 20 * 1024 * 1024;
+const ALLOWED_ORIGIN = /^(https:\/\/([a-z0-9-]+\.)?(claude\.ai|claude\.com|anthropic\.com|chatgpt\.com|openai\.com)|http:\/\/(localhost|127\.0\.0\.1)(:\d+)?)$/;
 
 const CORS = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Methods": "GET, POST, DELETE, OPTIONS",
-  "Access-Control-Allow-Headers": "content-type, accept, x-api-key, mcp-protocol-version, mcp-session-id, mcp-method, mcp-name",
+  "Access-Control-Allow-Headers": "content-type, accept, authorization, x-api-key, last-event-id, mcp-protocol-version, mcp-session-id, mcp-method, mcp-name",
+  "Access-Control-Expose-Headers": "mcp-session-id, mcp-protocol-version",
+  "Access-Control-Max-Age": "86400",
 };
 
 const json = (body, status = 200) =>
@@ -29,50 +32,56 @@ const partProps = {
   anchored: { type: "boolean" },
   canCollide: { type: "boolean" },
 };
-const target = { type: "string", description: "Name, path (Model/Part) or id from read_scene" };
+const target = { type: "string", description: "Name, path (Model/Part) or id from get_scene_hierarchy" };
 const tool = (name, description, properties = {}, required = []) => ({
   name, description, inputSchema: { type: "object", properties, required },
 });
 
+const frameNo = { type: "integer", minimum: 0, maximum: 120 };
+const keyProps = {
+  frame: frameNo,
+  position: vec("World studs. For rig limbs: offset from the rest pose."),
+  rotation: vec("Degrees. For rig limbs: joint angle from the rest pose."),
+  scale: vec("Multiplier"),
+  color: { type: "string", description: "#rrggbb (parts only)" },
+  easing: { type: "string", enum: ["linear", "easeInOut", "bounce"], description: "Easing into this keyframe" },
+};
+const pick = (...keys) => Object.fromEntries(keys.map((k) => [k, partProps[k]]));
+
 const TOOLS = [
-  tool("see_3d_view", "Camera position/target, current timeline frame and a compact Workspace summary."),
-  tool("read_scene", "Full JSON hierarchy: ids, names, types, transforms, sizes, colours, materials, triangle counts and animation tracks."),
-  tool("build_model",
-    "Create parts. Give `parts` (array); set `model` to group them in a new Model. 1 unit = 1 stud, Y is up, the baseplate top is Y=0. R15Rig builds a 15-part dummy whose limbs can be animated.",
+  tool("get_scene_hierarchy", "Full JSON hierarchy: ids, names, types, transforms, sizes, colours, materials and animation tracks. Call this before editing."),
+  tool("get_view", "Camera, timeline state, selection and a compact scene summary."),
+  tool("add_primitive", "Add one object. 1 unit = 1 stud, Y is up, the baseplate top is Y=0. R15Rig is a 15-part dummy with animatable limbs.", partProps, ["type"]),
+  tool("build_model", "Add many parts at once (all or nothing); set `model` to group them.",
     {
       model: { type: "string", description: "Optional new Model that groups the parts" },
       parts: { type: "array", items: { type: "object", properties: partProps }, maxItems: 500 },
     }, ["parts"]),
-  tool("modify_object", "Change an object's name, transform, colour, material and flags.",
-    { target, ...Object.fromEntries(Object.entries(partProps).filter(([k]) => k !== "type" && k !== "parent")) }, ["target"]),
+  tool("transform_object", "Move, rotate, resize or scale an object. position/rotation are world values; size is for parts; scale multiplies a part or mesh's current size.",
+    { target, ...pick("position", "rotation", "size"), scale: vec("Multiplier") }, ["target"]),
+  tool("set_material", "Change a part's colour, Roblox material, transparency or physics flags.",
+    { target, ...pick("color", "material", "transparency", "anchored", "canCollide") }, ["target"]),
+  tool("rename_object", "Rename an object.", { target, name: { type: "string" } }, ["target", "name"]),
+  tool("parent_object", "Move an object under a Model or part, keeping its place in the world. Omit parent for the top level. Rig limbs cannot be moved.",
+    { target, parent: { type: "string", description: "New parent: name, path or id" } }, ["target"]),
+  tool("duplicate_object", "Copy a single part next to itself.", { target }, ["target"]),
   tool("delete_object", "Delete an object and its children.", { target }, ["target"]),
-  tool("animate_object",
-    "Add keyframes (frames 0-120 at 30 fps). position is world studs at rest and rotation is degrees. For R15Rig limbs (e.g. Dummy/RightUpperArm) rotation is the joint angle relative to the rest pose and position is an offset. scale is a multiplier.",
+  tool("select_object", "Select an object in the editor and point the camera at it.", { target }, ["target"]),
+  tool("set_camera", "Move the editor camera.", { position: vec("Camera position"), target: vec("Point to look at") }),
+  tool("set_keyframe", "Set one keyframe (30 fps, frames 0-120).", { target, ...keyProps }, ["target", "frame"]),
+  tool("animate_object", "Set many keyframes on one object.",
     {
       target,
-      keyframes: {
-        type: "array",
-        items: {
-          type: "object",
-          properties: {
-            frame: { type: "integer", minimum: 0, maximum: 120 },
-            position: vec("studs"), rotation: vec("degrees"), scale: vec("multiplier"),
-            color: { type: "string" },
-            easing: { type: "string", enum: ["linear", "easeInOut", "bounce"], description: "Easing into this keyframe" },
-          },
-          required: ["frame"],
-        },
-      },
+      keyframes: { type: "array", items: { type: "object", properties: keyProps, required: ["frame"] } },
       replace: { type: "boolean", description: "Drop this object's existing keyframes first" },
     }, ["target", "keyframes"]),
-  tool("control_timeline", "Set length, play, pause, loop or scrub the timeline.",
-    {
-      length: { type: "integer", minimum: 1, maximum: 120 },
-      action: { type: "string", enum: ["play", "pause", "stop"] },
-      loop: { type: "boolean" },
-      frame: { type: "integer", minimum: 0, maximum: 120 },
-    }),
-  tool("get_rbxlx_code", "The .rbxlx XML of the current scene (rest pose; animations and imported mesh geometry are not included)."),
+  tool("delete_keyframes", "Delete an object's keyframe at `frame`, or all its keyframes if frame is omitted.", { target, frame: frameNo }, ["target"]),
+  tool("set_timeline", "Set timeline length, loop or current frame.",
+    { length: { type: "integer", minimum: 1, maximum: 120 }, loop: { type: "boolean" }, frame: frameNo }),
+  tool("play_animation", "Play the timeline, optionally from a frame.", { from: frameNo, loop: { type: "boolean" } }),
+  tool("pause_animation", "Pause the timeline."),
+  tool("stop_animation", "Stop the timeline and return to frame 0."),
+  tool("get_rbxlx_code", "The .rbxlx XML of the scene (rest pose; animations and mesh geometry are not included)."),
 ];
 
 export default {
@@ -82,21 +91,20 @@ export default {
 
     const [, route, a, b] = url.pathname.split("/");
 
-    if ((route === "mcp" || route === "ws") && a) {
-      if (!SESSION_RE.test(a)) return json({ error: "Invalid session id" }, 400);
+    if (route === "mcp" || route === "ws") {
+      const session = url.searchParams.get("session") || "";
+      if (!SESSION_RE.test(session)) return json({ error: "session must be 16-64 letters, numbers, - or _" }, 400);
       if (route === "mcp") {
-        // Reject browser pages other than Claude (DNS rebinding protection).
+        // Browser pages other than known AI clients are refused (DNS rebinding protection).
         const origin = request.headers.get("Origin");
-        if (origin && !/^https:\/\/([a-z0-9-]+\.)?(claude\.ai|claude\.com|anthropic\.com)$/.test(origin)) {
-          return json({ error: "Origin not allowed" }, 403);
-        }
+        if (origin && !ALLOWED_ORIGIN.test(origin)) return json({ error: "Origin not allowed" }, 403);
       }
-      return env.SESSIONS.get(env.SESSIONS.idFromName(a)).fetch(request);
+      return env.MCP_RELAY.get(env.MCP_RELAY.idFromName(session)).fetch(request);
     }
 
     if (route === "publish" && request.method === "POST") return publish(request, url, a, b);
 
-    if (!route) return json({ name: "robixblender-mcp", ok: true, mcp: "/mcp/<session-id>" });
+    if (!route) return json({ name: "robixblender-mcp", ok: true, mcp: "/mcp?session=<id>" });
     return json({ error: "Not found" }, 404);
   },
 };
@@ -121,7 +129,7 @@ async function publish(request, url, universeId, placeId) {
   });
 }
 
-export class Session {
+export class McpRelay {
   constructor(state) {
     this.state = state;
     this.pending = new Map();
@@ -129,7 +137,7 @@ export class Session {
   }
 
   app() {
-    return this.state.getWebSockets().at(-1);
+    return this.state.getWebSockets().find((ws) => ws.readyState === 1); // 1 = open
   }
 
   async fetch(request) {
@@ -162,8 +170,8 @@ export class Session {
         return ok({
           protocolVersion: SUPPORTED.includes(asked) ? asked : SUPPORTED[0],
           capabilities: { tools: {} },
-          serverInfo: { name: "robixblender", version: "1.0.0" },
-          instructions: "Controls a live RobixBlender 3D scene on the user's phone. Call read_scene before editing.",
+          serverInfo: { name: "robixblender", version: "2.0.0" },
+          instructions: "Controls a live RobixBlender 3D scene on the user's phone. Call get_scene_hierarchy before editing.",
         });
       }
       case "ping": return ok({});
@@ -184,7 +192,7 @@ export class Session {
 
   callApp(name, args) {
     const socket = this.app();
-    if (!socket) throw new Error("RobixBlender is not connected. Open the app, tap AI / MCP and Connect with this same session URL.");
+    if (!socket) throw new Error("RobixBlender is not connected. Open the app, tap Connect AI (MCP) and connect with this same session ID.");
     const id = `${Date.now()}-${++this.seq}`;
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {

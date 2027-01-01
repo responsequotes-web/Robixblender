@@ -123,6 +123,55 @@ export class Timeline extends EventTarget {
     for (const prop of Object.keys(rest)) if (touched[prop]) rest[prop] = this.capture(node, prop);
   }
 
+  removeKey(node, frame) {
+    const track = this.tracks.get(node.id);
+    if (!track || !this.frames(node.id).includes(frame)) throw new Error(`No keyframe at frame ${frame}`);
+    for (const prop of PROPS) {
+      if (!track[prop]) continue;
+      track[prop] = track[prop].filter((k) => k.frame !== frame);
+      if (track[prop].length) continue;
+      this.restore(node, { rest: { [prop]: track.rest[prop] } });
+      delete track[prop];
+      delete track.rest[prop];
+    }
+    if (!this.frames(node.id).length) this.tracks.delete(node.id);
+    this.seek(this.frame);
+  }
+
+  /** Re-parent, keeping the rest pose and keyframes in the same place in the world. */
+  reparent(node, parent) {
+    const { studio } = this;
+    if (node.limb) throw new Error('Rig limbs cannot be re-parented');
+    if (parent && (parent.type === 'Mesh' || parent.isRig)) throw new Error('Parent must be a Model or a part');
+    if (parent && studio.isInside(parent, node)) throw new Error('Cannot parent an object to itself or its children');
+
+    // Rest pose everything, so parents are measured without animation.
+    for (const [id, track] of this.tracks) this.restore(studio.nodes.get(id), track);
+    const from = node.obj.parent;
+    const to = parent ? parent.obj : studio.world;
+    studio.scene.updateMatrixWorld(true);
+    const change = to.matrixWorld.clone().invert().multiply(from.matrixWorld);
+    const turn = to.getWorldQuaternion(new THREE.Quaternion()).invert().multiply(from.getWorldQuaternion(new THREE.Quaternion()));
+    to.attach(node.obj);
+    node.parent = parent;
+
+    const track = this.tracks.get(node.id);
+    if (track) {
+      for (const prop of Object.keys(track.rest)) if (prop !== 'color') track.rest[prop] = this.capture(node, prop);
+      for (const k of track.position || []) k.value = new THREE.Vector3(...k.value).applyMatrix4(change).toArray();
+      if (Math.abs(turn.w) < 0.9999) {
+        for (const k of track.rotation || []) {
+          const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(k.value[0] * DEG, k.value[1] * DEG, k.value[2] * DEG, 'YXZ'));
+          const e = new THREE.Euler().setFromQuaternion(turn.clone().multiply(q), 'YXZ');
+          k.value = [e.x / DEG, e.y / DEG, e.z / DEG];
+        }
+      }
+    }
+    this.apply();
+    studio.changed();
+    this.changed();
+  }
+
   clear(node) {
     const track = this.tracks.get(node.id);
     if (!track) return;
