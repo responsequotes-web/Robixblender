@@ -188,6 +188,9 @@ export class McpRelay {
     switch (msg.method) {
       case "initialize": {
         const asked = msg.params?.protocolVersion;
+        // Tell the app which AI is here, so it can show it in the 3D view.
+        this.client = String(msg.params?.clientInfo?.name || "").slice(0, 60);
+        try { this.app()?.send(JSON.stringify({ type: "hello", client: this.client })); } catch { /* app gone */ }
         return ok({
           protocolVersion: SUPPORTED.includes(asked) ? asked : SUPPORTED[0],
           capabilities: { tools: {} },
@@ -222,7 +225,7 @@ export class McpRelay {
       }, 30000);
       this.pending.set(id, { resolve, reject, timer });
       try {
-        socket.send(JSON.stringify({ type: "call", id, name, args }));
+        socket.send(JSON.stringify({ type: "call", id, name, args, client: this.client }));
       } catch {
         clearTimeout(timer);
         this.pending.delete(id);

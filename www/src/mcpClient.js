@@ -107,6 +107,8 @@ export class McpClient extends EventTarget {
   onMessage(socket, raw) {
     let msg;
     try { msg = JSON.parse(raw); } catch { return; }
+    const who = /claude|anthropic/i.test(msg.client) ? 'Claude' : /chatgpt|openai/i.test(msg.client) ? 'ChatGPT' : 'AI';
+    if (msg.type === 'hello') this.dispatchEvent(new CustomEvent('ai', { detail: { who } }));
     if (msg.type !== 'call') return;
     let reply;
     try {
@@ -116,6 +118,10 @@ export class McpClient extends EventTarget {
     }
     socket.send(JSON.stringify(reply));
     this.dispatchEvent(new CustomEvent('tool', { detail: msg.name }));
+    // Point the marker at whatever was just touched.
+    let node = reply.data?.created?.[0]?.id || reply.data?.model || reply.data?.id;
+    try { node = node || this.studio.find(msg.args?.target).id; } catch { /* no single object */ }
+    this.dispatchEvent(new CustomEvent('ai', { detail: { who, tool: msg.name, node } }));
   }
 
   /** Every tool is synchronous so it still answers while the app is hidden. */

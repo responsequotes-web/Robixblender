@@ -3,6 +3,7 @@ import { Studio } from './studio.js';
 import { Timeline } from './timeline.js';
 import { McpClient } from './mcpClient.js';
 import { UI } from './ui.js';
+import { AiCursor } from './aiCursor.js';
 import { EditMode } from './editMode.js';
 
 const canvas = document.getElementById('view');
@@ -30,9 +31,13 @@ renderer.setAnimationLoop(() => {
   const dt = Math.min(clock.getDelta(), 0.05);
   timeline.update(dt);
   studio.update(dt);
+  ai.update(dt);
   ui.update();
   renderer.render(studio.scene, studio.camera);
 });
 
 document.getElementById('boot').remove();
-window.robix = { studio, timeline, mcp, ui, editMode };
+const ai = new AiCursor(studio);
+mcp.addEventListener('ai', ({ detail: d }) => ai.show(d.tool ? `${d.who}: ${d.tool.replaceAll('_', ' ')}` : `${d.who} is here`, d.node));
+mcp.addEventListener('status', () => { if (mcp.status !== 'Connected') ai.hide(); });
+window.robix = { ai, studio, timeline, mcp, ui, editMode };
